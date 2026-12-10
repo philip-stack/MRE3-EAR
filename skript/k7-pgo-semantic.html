@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K7 PGO und Semantic SLAM · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-page="skript" data-root="../" data-kapitel="7">
+<div class="page">
+<aside class="toc"></aside>
+<main>
+
+<div class="kicker">Kapitel 7 · Foliensatz 7</div>
+<h1>Pose Graph Optimierung und Semantic SLAM</h1>
+<p class="lead">Kapitel 6 hat Graph SLAM mit Front-End, Back-End und SE(n) eingeführt. Dieses Kapitel löst den Graphen in der Praxis. Zuerst klassisch nach Thrun über Informationsmatrix und Reduktion, dann mit automatischer Differenzierung in PyTorch und schließlich in PyPose auf der Mannigfaltigkeit SE(3). Der zweite Teil zeigt, wie Semantik aus dem maschinellen Lernen SLAM robuster macht und Karten mit Bedeutung anreichert.</p>
+
+<h2 id="wiederholung">Wiederholung Graph SLAM <span class="folie">F4–F6</span></h2>
+<h3 id="grundidee">Grundidee <span class="folie">F4</span></h3>
+<p>Graph SLAM teilt das Problem in die Grapherstellung (Front End) und die Auflösung des Graphen (Back End). Die Grundlagen stehen in <a href="k6-graph-slam.html">Kapitel 6</a>.</p>
+<ul>
+  <li>Jeder <strong>Knoten</strong> (Node) entspricht einer Pose.</li>
+  <li>Jede <strong>Kante</strong> (Edge) zwischen zwei Knoten entspricht einer räumlichen Einschränkung (Constraint).</li>
+  <li>Gelöst wird durch Minimierung des Fehlers redundanter Constraints.</li>
+</ul>
+<p>Die Übersicht auf F4 ist ein Kreislauf. Sensordaten gehen in die Graph-Erstellung (Front-End). Sie liefert den Graphen aus Knoten und Kanten an die Graph-Optimierung (Back-End). Das Back-End gibt die optimierten Positionen der Knoten an das Front-End zurück.</p>
+
+<h3 id="frontend">Front End in der Praxis <span class="folie">F5</span></h3>
+<p>F5 zeigt das Front End eines aktuellen Graph SLAMs für Robotik. Die Knoten sind Roboterzustände $x_0, x_1, \dots$. Zwischen ihnen liegen verschiedene Faktoren (Kanten).</p>
+<ul>
+  <li>IMU-Preintegration-Faktoren fassen viele IMU-Messungen zwischen zwei Knoten zusammen.</li>
+  <li>Lidar-Odometrie-Faktoren entstehen aus Scan Matching von Lidar-Keyframes gegen Sub-Keyframes.</li>
+  <li>GPS-Faktoren binden einzelne Knoten an eine absolute Position.</li>
+  <li>Loop-Closure-Faktoren verbinden weit auseinander liegende Knoten.</li>
+</ul>
+
+<h3 id="backend">Optimierung im Backend <span class="folie">F6</span></h3>
+<p>Die Anwendung von Optimierung auf SLAM heißt Pose Graph Optimierung (PGO). Entscheidend ist die richtige Formulierung des Modells.</p>
+<ul>
+  <li>Optimierte Parameter sind die Transformationen zwischen den Knoten am Graphen.</li>
+  <li>Der Fehler ergibt sich aus der redundanten Information im Graphen.</li>
+  <li>Die Parameter (Transformationen) werden schrittweise angepasst, bis der Fehler minimal ist.</li>
+</ul>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Werden alle Transformationen optimiert?</div>
+  <p>F6 stellt diese Frage zur Diskussion. Alle Constraints sind relativ. Verschiebt man den ganzen Graphen, bleibt der Fehler gleich. Die Lösung ist also erst eindeutig, wenn eine Pose festgehalten wird, meist die Startpose $x_0$ (Anker). Thrun trägt dafür einen sehr großen Wert bei $\Omega_{x_0,x_0}$ ein. In PyTorch bekommen nur die zu optimierenden Tensoren einen Gradienten, wie der Kommentar auf F14 zeigt. Messungen und Ursprünge bleiben fest.</p>
+</div>
+
+<h2 id="thrun">PGO nach Thrun <span class="folie">F8–F9</span></h2>
+<h3 id="thrun-schritte">Vier Schritte <span class="folie">F8</span><span class="pruef">★ Prüfung</span></h3>
+<p>Das Verfahren stammt aus Probabilistic Robotics, Kapitel 11.3. Es arbeitet mit Informationsmatrix $\Omega$ und Informationsvektor $\xi$ aus Kapitel 6.</p>
+<div class="box merk">
+  <div class="box-title">Schritte der PGO nach Thrun <span class="anzahl">4</span> <span class="folie">F8</span></div>
+  <ol>
+    <li><strong>Initialisierung</strong>. Initiale Posenschätzung mit dem Motion Model aus den Controls $u_{0:t}$.</li>
+    <li><strong>Linearisierung</strong>. Einschränkungen in $\Omega$ und $\xi$ eintragen. Linearisiert wird mit den Jacobi-Matrizen von Motion und Measurement Model.</li>
+    <li><strong>Reduktion</strong>. $\Omega$ und $\xi$ werden zu $\tilde\Omega$ und $\tilde\xi$ komprimiert. Diese setzen nur noch Roboterposen zueinander in Relation, ohne Karte.</li>
+    <li><strong>Lösung des Graphen</strong>. Die Informationsmatrix wird invertiert. Das liefert $\mu$ und $\Sigma$ über die Robotertrajektorie. Danach werden die Landmarken $\mu_j$ anhand der wahrgenommenen Features in $\Omega$ aktualisiert.</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Lösung des reduzierten Graphen <span class="folie">F8</span></div>
+  $$\Sigma_{0:t} = \tilde\Omega^{-1}, \qquad \mu_{0:t} = \Sigma_{0:t}\,\tilde\xi$$
+  <ul class="symbole">
+    <li>$\tilde\Omega$ reduzierte Informationsmatrix, nur Posen $x_{0:t}$</li>
+    <li>$\tilde\xi$ reduzierter Informationsvektor</li>
+    <li>$\mu_{0:t}$ Mittelwert der Trajektorie, $\Sigma_{0:t}$ ihre Kovarianz</li>
+  </ul>
+</div>
+
+<h3 id="thrun-iteration">Iteration und Einschränkungen <span class="folie">F9</span></h3>
+<p>Die Schritte 2 bis 4 werden wiederholt. Optimiert werden die Parameter, also die Transformationen zwischen den Roboterposen. In jeder Runde wird im neuen Arbeitspunkt $\mu$ mit einer Taylor-Entwicklung linearisiert, wie beim EKF-SLAM in Kapitel 3.</p>
+<div class="box merk">
+  <div class="box-title">Einschränkungen der PGO nach Thrun <span class="anzahl">4</span> <span class="folie">F9</span></div>
+  <ol>
+    <li>Keine direkten Beziehungen zwischen Messungen in $\Omega$</li>
+    <li>Separate Berechnung von $p(x_{0:t} \mid z_{1:t}, u_{1:t}, c_{1:t})$</li>
+    <li>Keine Kovarianz über Landmarkenposen, dadurch weniger Parameter</li>
+    <li>Aufteilung von Informationsmatrix und Informationsvektor notwendig</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Aufteilung von $\Omega$ und $\xi$ <span class="folie">F9</span></div>
+  $$p(x_{0:t} \mid z_{1:t}, u_{1:t}, c_{1:t}) \sim \mathcal N(\xi, \Omega)$$
+  $$\Omega = \begin{pmatrix} \Omega_{x_{0:t},x_{0:t}} & \Omega_{x_{0:t},m} \\ \Omega_{m,x_{0:t}} & \Omega_{m,m} \end{pmatrix}, \qquad \xi = \begin{pmatrix} \xi_{x_{0:t}} \\ \xi_m \end{pmatrix}$$
+  <ul class="symbole">
+    <li>$\Omega_{x_{0:t},x_{0:t}}$ Block der Posen untereinander</li>
+    <li>$\Omega_{x_{0:t},m}$ Block zwischen Posen und Karte $m$ (Landmarken)</li>
+    <li>$\Omega_{m,m}$ Block der Landmarken untereinander</li>
+    <li>$c_{1:t}$ Korrespondenzen</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Kanonische Form und »Messungen«</div>
+  <p>F9 schreibt $\mathcal N(\xi, \Omega)$. Das ist die kanonische Form aus Kapitel 6 mit $\Omega = \Sigma^{-1}$ und $\xi = \Sigma^{-1}\mu$, nicht Mittelwert und Kovarianz. Probabilistic Robotics schreibt dafür meist $\mathcal N^{-1}(\xi, \Omega)$. Für die Posen allein gehören nach der Reduktion $\tilde\xi$ und $\tilde\Omega$ hinein.</p>
+  <p>»Keine direkten Beziehungen zwischen Messungen« meint bei Thrun die Landmarken. Jede Landmarke ist nur mit den Posen verbunden, von denen aus sie gesehen wurde. $\Omega_{m,m}$ ist deshalb blockdiagonal und leicht zu invertieren. Genau das macht die Reduktion billig.</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Reduktion und Landmarken-Update als Formel</div>
+  <p>Die Folien nennen die Formeln nicht. In Probabilistic Robotics ist die Reduktion das Schur-Komplement des Landmarkenblocks.</p>
+  $$\tilde\Omega = \Omega_{x,x} - \Omega_{x,m}\,\Omega_{m,m}^{-1}\,\Omega_{m,x}, \qquad \tilde\xi = \xi_x - \Omega_{x,m}\,\Omega_{m,m}^{-1}\,\xi_m$$
+  <p>Nach der Lösung der Posen folgt jede Landmarke aus ihrer Zeile von $\Omega\mu = \xi$.</p>
+  $$\mu_j = \Omega_{j,j}^{-1}\left(\xi_j - \Omega_{j,x}\,\mu_{0:t}\right)$$
+  <p>Im eindimensionalen Fall trägt ein relativer Constraint $x_b - x_a = d$ mit Gewicht $w$ (Kehrwert der Varianz) so ein.</p>
+  $$\Omega_{aa} \mathrel{+}= w,\quad \Omega_{bb} \mathrel{+}= w,\quad \Omega_{ab} = \Omega_{ba} \mathrel{-}= w,\qquad \xi_a \mathrel{-}= w\,d,\quad \xi_b \mathrel{+}= w\,d$$
+  <p>Odometrie $x_t - x_{t-1} = u_t$ und Landmarkenmessung $m_j - x_t = z$ haben genau diese Form. Der Anker $x_0 = a$ trägt $\Omega_{00} \mathrel{+}= w_0$ und $\xi_0 \mathrel{+}= w_0\,a$ ein. Thrun nimmt $w_0 = \infty$. Für die Handrechnung reicht $w_0 = 1$, weil der Anker die einzige absolute Einschränkung ist und deshalb exakt erfüllt wird.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · GraphSLAM in 1D mit Reduktion (eigenes Beispiel)</div>
+  <p>Gegeben: Posen $x_0, x_1, x_2$ und eine Landmarke $m$ auf einer Linie. Anker $x_0 = 0$, Odometrie $u_1 = 5$ und $u_2 = 3$, Messungen $m - x_0 = 9$ und $m - x_2 = 2$. Alle Gewichte sind 1. Reihenfolge der Variablen $(x_0, x_1, x_2, m)$.</p>
+  <ol>
+    <li>Initialisierung aus der Odometrie $x = (0;\ 5;\ 8)$. Damit wäre $m = 9$ von $x_0$ aus, aber $m = 10$ von $x_2$ aus. Der Widerspruch beträgt 1.</li>
+    <li>Constraints eintragen
+      $$\Omega = \begin{bmatrix} 3 & -1 & 0 & -1 \\ -1 & 2 & -1 & 0 \\ 0 & -1 & 2 & -1 \\ -1 & 0 & -1 & 2 \end{bmatrix}, \qquad \xi = \begin{bmatrix} 0 - 5 - 9 \\ 5 - 3 \\ 3 - 2 \\ 9 + 2 \end{bmatrix} = \begin{bmatrix} -14 \\ 2 \\ 1 \\ 11 \end{bmatrix}$$</li>
+    <li>Reduktion mit $\Omega_{m,m} = 2$ und $\Omega_{x,m} = (-1;\ 0;\ -1)$
+      $$\tilde\Omega = \begin{bmatrix} 3 & -1 & 0 \\ -1 & 2 & -1 \\ 0 & -1 & 2 \end{bmatrix} - \frac{1}{2}\begin{bmatrix} 1 & 0 & 1 \\ 0 & 0 & 0 \\ 1 & 0 & 1 \end{bmatrix} = \begin{bmatrix} 2{,}5 & -1 & -0{,}5 \\ -1 & 2 & -1 \\ -0{,}5 & -1 & 1{,}5 \end{bmatrix}, \qquad \tilde\xi = \begin{bmatrix} -14 + 5{,}5 \\ 2 \\ 1 + 5{,}5 \end{bmatrix} = \begin{bmatrix} -8{,}5 \\ 2 \\ 6{,}5 \end{bmatrix}$$</li>
+    <li>Lösen von $\tilde\Omega\mu = \tilde\xi$. Der Anker ist erfüllt, also $x_0 = 0$. Zeile 2 gibt $2x_1 - x_2 = 2$, Zeile 3 gibt $-x_1 + 1{,}5\,x_2 = 6{,}5$. Daraus folgt $x_2 = 7{,}5$ und $x_1 = 4{,}75$.</li>
+    <li>Landmarke $m = \frac{1}{2}\,(11 - (-1)\cdot 0 - (-1)\cdot 7{,}5) = \frac{18{,}5}{2} = 9{,}25$.</li>
+  </ol>
+  <p>Kontrolle: Die vier Constraints im Kreis $x_0 \to x_1 \to x_2 \to m \to x_0$ teilen sich den Widerspruch 1 zu je 0,25. So ist $x_1 - x_0 = 4{,}75$, $x_2 - x_1 = 2{,}75$, $m - x_2 = 1{,}75$ und $m - x_0 = 9{,}25$.</p>
+</div>
+<div data-viz="k7-graphslam1d" data-title="GraphSLAM nach Thrun in 1D" data-badge="Schritt für Schritt">Eigene Vereinfachung auf eine Dimension. Oben liegen die Posen $x_0, x_1, x_2$ und die Landmarke $m$ auf einer Linie. Grau ist die Initialisierung aus der Odometrie, farbig die Lösung. Mit »Nächster Schritt« werden Anker, Odometrie und Messungen einzeln in $\Omega$ und $\xi$ eingetragen. Die zuletzt geänderten Zellen sind hervorgehoben. Danach folgen die Reduktion auf $\tilde\Omega$, $\tilde\xi$ und die Lösung $\mu = \tilde\Omega^{-1}\tilde\xi$. Ändere die Messung $z_0$ oder die Gewichte. Ein höheres Gewicht zieht die Lösung zu diesem Constraint hin.</div>
+
+<h2 id="pytorch">PGO mit PyTorch <span class="folie">F10–F15</span></h2>
+<h3 id="pytorch-konzepte">PyTorch <span class="folie">F10</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Schlüsselkonzepte von PyTorch <span class="anzahl">4</span> <span class="folie">F10</span></div>
+  <ol>
+    <li>Tensoren als zentrale Datenstruktur. Ein Tensor stellt einen Skalar, Vektor oder eine Matrix dar.</li>
+    <li>Rechen-Graph. Er zeichnet alle Operationen für die Ableitung auf.</li>
+    <li>Auto-Differenzierung. Die Ableitungen werden automatisch entlang des Rechen-Graphen berechnet.</li>
+    <li>Tiefe Integration von GPU-Beschleunigung</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Vorteile von PyTorch für PGO <span class="anzahl">4</span> <span class="folie">F10</span></div>
+  <ol>
+    <li>Keine manuelle Gradienten-Herleitung (auch anwendbar auf den EKF)</li>
+    <li>Native Optimierer wie Stochastic Gradient Descent (SGD) und Adam</li>
+    <li>De-facto-Standard in Forschung und industrieller Anwendung</li>
+    <li>Physikalische Optimierung und Lie-Gruppen sind auch möglich</li>
+  </ol>
+</div>
+<p>Letzteres ist nötig für optimierungsbasierte Kinematik, Regelungstechnik und SLAM. Die Folie verweist dafür auf die Bibliothek PyPose.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · »Native Lineare Optimierung«</div>
+  <p>F10 schreibt »Native Lineare Optimierung (SGD, Adam)«. SGD und Adam sind gradientenbasierte Optimierer erster Ordnung. Sie sind nicht auf lineare Probleme beschränkt und werden gerade für nichtlineare Modelle wie neuronale Netze verwendet. Gemeint ist wohl, dass PyTorch diese Optimierer fertig mitbringt.</p>
+</div>
+
+<h3 id="pytorch-beispiel">Beispiel mit virtuellen Landmarken <span class="folie">F11–F12</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die Abbildung auf F11 und F12 zeigt eine 2D-Trajektorie mit vier Knoten $x_0$ bis $x_3$. Die Ebene ist in gleich große Submaps geteilt (Submap Size). Jede Submap hat einen lokalen Ursprung $o_i$. Vom Ursprung zeigt eine virtuelle Landmarkenmessung $z_i$ auf den Knoten. Zwischen den Knoten liegt die akkumulierte Bewegung, also die Prediction.</p>
+<ul>
+  <li><strong>Annahme</strong>. Jeder Übergang wird auf eine Voraussage $u_i$ und eine virtuelle Messung $z_i$ reduziert.</li>
+  <li>Damit vereinfacht sich die Fehlerfunktion stark.</li>
+  <li>Gelöst wird in PyTorch mit automatischer Ableitung.</li>
+</ul>
+<div class="box formel">
+  <div class="box-title">Formel · Vereinfachte Fehlerfunktion <span class="folie">F12</span><span class="pruef">★ Prüfung</span></div>
+  $$e = \sum_{n-1}\Big(o_i + z_i + x_{i,(i+1)} - \big(o_{i+1} + z_{i+1}\big)\Big)$$
+  <ul class="symbole">
+    <li>$o_i$ Ursprung der Submap von Knoten $i$ (Local Submap Origin)</li>
+    <li>$z_i$ virtuelle Messung vom Ursprung zum Knoten $i$, also liegt der Knoten bei $o_i + z_i$</li>
+    <li>$x_{i,(i+1)}$ Transformation von Knoten $i$ zu Knoten $i+1$, der optimierte Parameter. Startwert ist die Voraussage $u_i$.</li>
+    <li>$\sum_{n-1}$ Summe über die $n-1$ Übergänge bei $n$ Knoten</li>
+  </ul>
+  <p>Der Klammerausdruck vergleicht zwei Wege zum Knoten $i+1$. Einmal über Knoten $i$ plus Transformation, einmal direkt über die Messung in der nächsten Submap.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Ableitung, Quadrat und Vereinfachung</div>
+  <p>F12 spricht von »automatischer nummerischer Ableitung«. Automatische Differenzierung ist aber keine numerische Ableitung mit Differenzenquotienten. Sie wendet die Kettenregel exakt auf jede aufgezeichnete Operation im Rechen-Graphen an.</p>
+  <p>Die Summe auf F12 ist nicht quadriert. Positive und negative Fehler würden sich aufheben. Der Code auf F13 quadriert jede Komponente und mittelt, minimiert also den mittleren quadratischen Fehler. Außerdem addiert die Formel Posen wie Vektoren. Die Rotation geht nicht in die Komposition ein. Das ist die Vereinfachung, die F12 meint. Die korrekte Komposition auf SE(3) folgt ab F17.</p>
+</div>
+
+<h3 id="pytorch-code">Fehlerfunktion im Code <span class="folie">F13</span></h3>
+<p>F13 setzt die Fehlerfunktion als Python-Funktion um. Für jeden Übergang entstehen drei Fehlerkomponenten $(x, y, \theta)$. Jede wird quadriert. Zurück kommt der Mittelwert, also der mittlere quadratische Fehler (MSE). Die Folie nennt das Graph-SLAM-Tutorial als Vorlage. Hier eine eigene, gekürzte Fassung.</p>
+<pre><code>def graph_loss(t, z, o):
+    n = len(t)                        # Anzahl Knoten
+    e = torch.zeros(3 * (n - 1))      # 3 Komponenten je Übergang
+    for i in range(n - 1):
+        e[3*i:3*i+3] = (o[i] + z[i] + t[i] - o[i+1] - z[i+1]) ** 2
+    return e.mean()                   # MSE</code></pre>
+<div class="box formel">
+  <div class="box-title">Formel · Mittlerer quadratischer Fehler wie im Code <span class="folie">F13</span></div>
+  $$L = \frac{1}{3(n-1)}\sum_{i=0}^{n-2}\ \sum_{k \in \{x,y,\theta\}} e_{i,k}^2, \qquad e_i = o_i + z_i + x_{i,(i+1)} - (o_{i+1} + z_{i+1})$$
+  <ul class="symbole">
+    <li>$e_{i,k}$ Komponente $k$ des Fehlers am Übergang $i$</li>
+    <li>$3(n-1)$ Anzahl der Einträge, über die gemittelt wird</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Klammerfehler in F13</div>
+  <p>Auf F13 steht <code>torch.zeros((3*(len(transformations-1))))</code>. Gemeint ist <code>3*(len(transformations)-1)</code>. So wie es dasteht, zieht der Code 1 von jedem Tensoreintrag ab und nimmt dann die Länge $n$. Der Fehlervektor hat $3n$ statt $3(n-1)$ Einträge. Die letzten drei bleiben null und gehen in den Mittelwert ein. Der Loss ist dadurch um den Faktor $\frac{n-1}{n}$ kleiner. Das Minimum ändert sich nicht, nur die effektive Lernrate.</p>
+</div>
+
+<h3 id="pytorch-optimierung">Optimierungsschleife <span class="folie">F14</span></h3>
+<p>Nur der Tensor der Transformationen wird optimiert. Er hat <code>requires_grad=True</code>, Messungen und Ursprünge nicht. Der Optimierer ist SGD mit Lernrate 0,7. Die Schleife läuft 100 Epochen.</p>
+<div class="box merk">
+  <div class="box-title">Schritte einer Epoche <span class="anzahl">4</span> <span class="folie">F14</span></div>
+  <ol>
+    <li>Forward Pass. Den Loss mit der Fehlerfunktion berechnen.</li>
+    <li><code>optimizer.zero_grad()</code> setzt die Gradienten auf null, damit sie sich nicht über Epochen aufsummieren.</li>
+    <li><code>loss.backward()</code> berechnet die Gradienten per Auto-Differenzierung entlang des Rechen-Graphen.</li>
+    <li><code>optimizer.step()</code> aktualisiert die Parameter.</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Update-Regel des Gradientenabstiegs <span class="folie">F14, K6 F36</span></div>
+  $$\theta_{t+1} = \theta_t - \eta\,\nabla_\theta L(\theta_t)$$
+  <ul class="symbole">
+    <li>$\theta$ Modellparameter, hier die Transformationen $x_{i,(i+1)}$</li>
+    <li>$\eta$ Lernrate, auf F14 <code>lr=0.7</code></li>
+    <li>$\nabla_\theta L$ Gradient des Loss</li>
+  </ul>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Gradient des MSE und »stochastisch«</div>
+  <p>Jede Transformation kommt nur in ihrem eigenen Fehlerterm vor. Deshalb ist der Gradient einfach.</p>
+  $$\frac{\partial L}{\partial x_{i,(i+1),k}} = \frac{2\,e_{i,k}}{3(n-1)}$$
+  <p>Ein Schritt verkleinert jeden Fehler um den Faktor $1 - \frac{2\eta}{3(n-1)}$. Ist dieser Faktor negativ, springt der Fehler über null. Ist sein Betrag größer als 1, divergiert die Optimierung. Das Beispiel nutzt alle Daten in jeder Epoche. Trotz des Namens SGD ist das hier also gewöhnlicher Gradientenabstieg ohne Zufallsauswahl von Daten.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Fehler, MSE und ein SGD-Schritt (eigenes Beispiel)</div>
+  <p>Gegeben: drei Knoten, Komponenten $(x;\ y;\ \theta)$. Ursprünge $o_0 = (0;\ 0;\ 0)$, $o_1 = (2;\ 0;\ 0)$, $o_2 = (2;\ 2;\ 0)$. Messungen $z_0 = (0{,}5;\ 0{,}5;\ 0)$, $z_1 = (0{,}5;\ 1;\ 0)$, $z_2 = (1;\ 0{,}5;\ 0)$. Transformationen $x_{0,1} = (2;\ 2;\ 0)$ und $x_{1,2} = (-1;\ 1{,}5;\ 0)$. Lernrate $\eta = 0{,}7$.</p>
+  <ol>
+    <li>Knoten aus den Messungen $o_0 + z_0 = (0{,}5;\ 0{,}5;\ 0)$, $o_1 + z_1 = (2{,}5;\ 1;\ 0)$, $o_2 + z_2 = (3;\ 2{,}5;\ 0)$.</li>
+    <li>Fehler $e_0 = (0{,}5 + 2 - 2{,}5;\ 0{,}5 + 2 - 1;\ 0) = (0;\ 1{,}5;\ 0)$ und $e_1 = (2{,}5 - 1 - 3;\ 1 + 1{,}5 - 2{,}5;\ 0) = (-1{,}5;\ 0;\ 0)$.</li>
+    <li>MSE über $3(n-1) = 6$ Einträge $$L = \frac{0 + 2{,}25 + 0 + 2{,}25 + 0 + 0}{6} = \frac{4{,}5}{6} = 0{,}75$$</li>
+    <li>Gradient $\frac{\partial L}{\partial x_{0,1}} = \frac{2}{6}\,e_0 = (0;\ 0{,}5;\ 0)$.</li>
+    <li>Update $x_{0,1} \leftarrow (2;\ 2;\ 0) - 0{,}7\cdot(0;\ 0{,}5;\ 0) = (2;\ 1{,}65;\ 0)$.</li>
+  </ol>
+  <p>Kontrolle: Der neue Fehler ist $e_0 = (0;\ 1{,}15;\ 0)$, also um den Faktor $1 - \frac{2\cdot 0{,}7}{6} = 0{,}767$ kleiner. Der Code von F13 würde mit $3n = 9$ Einträgen $L = 0{,}5$ liefern.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Lernrate und Konvergenz in 1D (eigenes Beispiel)</div>
+  <p>Gegeben: ein Übergang in 1D mit Fehler $e = 5$ und $L = e^2$, also $\nabla L = 2e$. Lernrate $\eta = 0{,}7$ wie auf F14.</p>
+  <ol>
+    <li>Jeder Schritt ändert die Transformation um $-\eta\cdot 2e = -1{,}4\,e$. Der Fehler wird damit zu $e - 1{,}4\,e = -0{,}4\,e$.</li>
+    <li>Fehlerfolge $5 \to -2 \to 0{,}8 \to -0{,}32$, Loss $25 \to 4 \to 0{,}64$.</li>
+  </ol>
+  <p>Der Faktor $1 - 2\eta = -0{,}4$ ist negativ. Die Lösung schwingt um das Minimum und konvergiert trotzdem. Ab $\eta = 1$ wäre $|1 - 2\eta| \ge 1$ und die Optimierung würde nicht mehr konvergieren.</p>
+</div>
+
+<h3 id="pytorch-resultate">Resultate <span class="folie">F15</span></h3>
+<p>F15 zeigt links den Loss über 100 Epochen. Er fällt von etwa 0,024 steil ab und ist nach rund 30 Epochen nahe null. Rechts liegen wahre Trajektorie (Ground Truth), verrauschte Prediction und optimierte Trajektorie (Corrected Trajectory). Die optimierte Trajektorie liegt fast auf der wahren. Die Orientierung wurde mitoptimiert, aber nicht dargestellt.</p>
+<div data-viz="k7-pgo-sgd" data-title="PGO mit Gradientenabstieg wie im PyTorch-Beispiel" data-badge="Simulation">Nachbau des Beispiels von F11 bis F15 mit eigenen Zahlen. Links das Raster der Submaps mit Ursprüngen, gepunktet die virtuellen Messungen $z_i$. Grau ist die wahre Trajektorie, blau die verrauschte Prediction aus der Odometrie, rot gestrichelt die optimierte. Rechts der MSE-Loss über die Epochen auf logarithmischer Achse. Starte die Optimierung. Mit Lernrate 0,7 sinkt der Loss gleichmäßig. Stelle die Lernrate über $3(n-1)/2$, dann schwingt der Fehler, über $3(n-1)$ divergiert er.</div>
+
+<h2 id="bibliotheken">PGO in modernen Bibliotheken <span class="folie">F16–F22</span></h2>
+<h3 id="moderne">Optimierung in modernen Bibliotheken <span class="folie">F16</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Merkmale der PGO in modernen Bibliotheken <span class="anzahl">4</span> <span class="folie">F16</span></div>
+  <ol>
+    <li>PGO ohne sensorspezifische Motion- und Measurement-Modelle</li>
+    <li>Auto-Differenzierung für die Ableitung nach den Transformationen</li>
+    <li>Gekoppelte Parameter in Rotationsmatrizen mit Orthogonalitäts- und Determinantenbedingung</li>
+    <li>Numerische Instabilitäten in 3D (z. B. mit Adam, SGD), gelöst durch Second Order Optimisation</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Frameworks für PGO <span class="anzahl">4</span> <span class="folie">F16</span></div>
+  <ol>
+    <li>Theseus</li>
+    <li>Ceres</li>
+    <li>PyPose</li>
+    <li>GTSAM</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F16 zeigt einen 3D Pose Graph in PyPose vor und nach der Optimierung. Der Fehler sinkt von über 16000 auf etwa 1,26.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Instabilität und zweite Ordnung</div>
+  <p>Adam und SGD sind keine Instabilitäten, sondern Optimierer erster Ordnung. Sie nutzen nur den Gradienten und brauchen eine passende Lernrate. Bei 3D-Rotationen konvergieren sie schlecht. Optimierer zweiter Ordnung wie Gauß-Newton und Levenberg-Marquardt (F20) nähern die Krümmung über $J^TJ$ an und wählen die Schrittweite selbst. Die Orthogonalitätsbedingung heißt $R^TR = I$, die Determinantenbedingung $\det R = 1$.</p>
+</div>
+
+<h3 id="pypose1">Beispiel in PyPose <span class="folie">F17</span><span class="pruef">★ Prüfung</span></h3>
+<p>Ziel ist die Fehlerminimierung in der speziellen euklidischen Gruppe SE(3). Gegeben sind Posenschätzungen $x_i, x_j \in SE(3)$ und relative Messungen $z_{ij} \in SE(3)$. Komponiert wird per Matrixmultiplikation, die Inverse ist $T^{-1}$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Transformationsfehler <span class="folie">F17</span><span class="pruef">★ Prüfung</span></div>
+  $$T_{ij} = T_i^{-1}\,T_j, \qquad T_{err} = z_{ij}^{-1}\,\big(x_i^{-1}\,x_j\big)$$
+  <ul class="symbole">
+    <li>$x_i^{-1}x_j$ relative Transformation, die aus der aktuellen Schätzung folgt</li>
+    <li>$z_{ij}^{-1}$ Inverse der gemessenen relativen Transformation</li>
+    <li>$T_{err}$ Transformationsfehler. Bei perfekter Übereinstimmung ist er die Einheitsmatrix.</li>
+  </ul>
+</div>
+<p>Die Skizze auf F17 zeigt oben $x_i$ und $x_j$ als Pfeile vom Ursprung und $z_{ij}$ zwischen ihren Spitzen. Unten liegt $x_i^{-1}x_j$ neben $z_{ij}$. Stimmen beide überein, ist der Fehler null.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · »Komposition $T_{ij} = T_i^{-1}T_j$«</div>
+  <p>F17 und F19 nennen $T_{ij} = T_i^{-1}T_j$ die Komposition. Die Komposition selbst ist die Matrixmultiplikation $T_iT_j$. Der Ausdruck $T_i^{-1}T_j$ ist die relative Transformation von $T_i$ nach $T_j$, also die inverse Komposition $\ominus$ aus Kapitel 6.</p>
+</div>
+
+<h3 id="tangential1">Tangentialraum <span class="folie">F18</span><span class="pruef">★ Prüfung</span></h3>
+<ul>
+  <li>Optimierungsverfahren arbeiten in Vektorräumen $\mathbb R^n$, die linear sind.</li>
+  <li>Problem ist, dass die Gruppenkomposition in SE(3) nichtlinear ist. Die spezielle euklidische Gruppe ist kein Vektorraum.</li>
+  <li>Die Lösung ist die Transformation in einen linearen Tangentialraum mit zugehöriger Komposition und Inverse.</li>
+</ul>
+<div class="box def">
+  <div class="box-title">Definition · Mannigfaltigkeit</div>
+  <p>Eine Mannigfaltigkeit ist ein global nichtlinearer Raum, in dem lokal euklidische Koordinaten existieren. SE(3) ist eine solche Mannigfaltigkeit. Ihr Tangentialraum heißt $\mathfrak{se}(3)$.</p>
+</div>
+<p>Mit $\log(\cdot)$ wird in den Tangentialraum $\mathfrak{se}(3)$ projiziert. Fehlerfunktion und Gradienten werden dort berechnet.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Fehler im Tangentialraum <span class="folie">F18</span><span class="pruef">★ Prüfung</span></div>
+  $$r_{ij} = \log\big(z_{ij}^{-1}\,(x_i^{-1}\,x_j)\big)$$
+  <ul class="symbole">
+    <li>$r_{ij}$ Residuum der Kante $(i,j)$ als Vektor in $\mathfrak{se}(3)$</li>
+    <li>$\log$ Abbildung von der Gruppe in den Tangentialraum</li>
+  </ul>
+</div>
+
+<h3 id="tangential2">Mannigfaltigkeit und Tangentialraum im Vergleich <span class="folie">F19</span></h3>
+<table>
+  <thead><tr><th>Auf der Mannigfaltigkeit SE(3)</th><th>Im Tangentialraum $\mathfrak{se}(3)$</th></tr></thead>
+  <tbody>
+    <tr><td>Komposition per Matrixmultiplikation $T_{ij} = T_i^{-1}T_j$</td><td>Inkremente $\boldsymbol\xi \in \mathfrak{se}(3)$ als Vektoren</td></tr>
+    <tr><td>Inverse Komposition mit $T^{-1}$</td><td>Manifold-Plus $x \oplus \boldsymbol\xi := x\cdot\exp(\boldsymbol\xi)$</td></tr>
+    <tr><td></td><td>Manifold-Minus (Differenz zweier Posen) $x_j \ominus x_i := \log(x_i^{-1}x_j)$</td></tr>
+  </tbody>
+</table>
+<div class="box formel">
+  <div class="box-title">Formel · Manifold-Plus und Manifold-Minus <span class="folie">F19</span></div>
+  $$x \oplus \boldsymbol\xi := x \cdot \exp(\boldsymbol\xi), \qquad x_j \ominus x_i := \log\big(x_i^{-1}\,x_j\big)$$
+  <ul class="symbole">
+    <li>$\boldsymbol\xi \in \mathfrak{se}(3)$ Inkrement im Tangentialraum, nicht der Informationsvektor</li>
+    <li>$\exp$ bildet vom Tangentialraum auf die Mannigfaltigkeit ab, $\log$ umgekehrt</li>
+  </ul>
+</div>
+<p>Die Abbildung auf F19 zeigt einen Punkt $\mathcal X$ auf der Mannigfaltigkeit $\mathcal M$ (blau) und den Tangentialraum $T_{\mathcal X}\mathcal M$ (rot) darüber. Eine Unsicherheitsellipse im Tangentialraum wird auf die gekrümmte Mannigfaltigkeit projiziert.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Reihenfolge bei $\ominus$</div>
+  <p>F19 definiert $x_j \ominus x_i := \log(x_i^{-1}x_j)$. In Kapitel 6 (F14) steht dagegen $x_i \ominus x_j \to z_{ij}$, also mit vertauschter Reihenfolge. Inhaltlich ist beide Male die relative Transformation von $x_i$ nach $x_j$ gemeint. Die Schreibweise von F19 entspricht der Literatur zu Lie-Gruppen (Solà et al.), auf die F19 verweist.</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Der einfachste Fall SO(2)</div>
+  <p>Drehungen in der Ebene bilden die Gruppe SO(2). Sie ist der Einheitskreis. Der Tangentialraum ist eine Gerade, ein Inkrement ist einfach ein Winkel $\varphi$. Es gilt $\exp(\varphi) = R(\varphi)$ und $\log(R(\theta)) = \theta$ auf $(-\pi, \pi]$. Damit wird $x \oplus \varphi$ zu $\theta + \varphi$ und $x_j \ominus x_i$ zu $\operatorname{wrap}(\theta_j - \theta_i)$. Die normale Differenz ist falsch, sobald der Winkel über $\pm 180°$ springt.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Manifold-Minus auf SO(2) (eigenes Beispiel)</div>
+  <p>Gegeben: $\theta_i = 150°$ und $\theta_j = -150°$.</p>
+  <ol>
+    <li>Normale Differenz $\theta_j - \theta_i = -300°$. Das wäre fast eine ganze Drehung rückwärts.</li>
+    <li>Manifold-Minus $x_j \ominus x_i = \log(R(\theta_i)^T R(\theta_j)) = \operatorname{wrap}(-300°) = 60°$.</li>
+    <li>Gegenprobe mit Manifold-Plus $x_i \oplus 60° = 150° + 60° = 210° = -150°$.</li>
+  </ol>
+  <p>Auf dem Kreis liegen die beiden Winkel nur 60° auseinander. Ein Optimierer im Tangentialraum sieht den kleinen Fehler 60°, nicht den großen Sprung.</p>
+</div>
+<div data-viz="k7-mannigfaltigkeit" data-title="Mannigfaltigkeit SO(2) und Tangentialraum" data-badge="Interaktiv">Eigene Vereinfachung auf SO(2). Der Kreis ist die Mannigfaltigkeit, die Gerade an $x$ ihr Tangentialraum. Ziehe $x$ (blau) und $y$ (orange) auf dem Kreis. Der Regler setzt ein Inkrement $\varphi$ im Tangentialraum. Rot ist der Punkt $x + \varphi$ auf der Tangente, er verlässt den Kreis. Grün ist $x \oplus \varphi = x\cdot\exp(\varphi)$, er bleibt auf dem Kreis. Der orange Bogen ist $y \ominus x = \log(x^{-1}y)$. Ziehe $y$ über die Stelle bei 180° hinweg und vergleiche mit der normalen Differenz.</div>
+
+<h3 id="pypose2">Optimierung in PyPose <span class="folie">F20</span></h3>
+<ul>
+  <li>$r_{ij}$ ist ein 6D-Fehlervektor im Tangentialraum aus Translation und Rotation.</li>
+  <li>Minimiert wird mit Least-Squares, konkret mit Levenberg-Marquardt.</li>
+</ul>
+<div class="box formel">
+  <div class="box-title">Formel · Zielfunktion der PGO <span class="folie">F20</span></div>
+  $$\min_{x_k}\ \sum_{(i,j)\in\mathcal E} \lVert r_{ij} \rVert^2$$
+  <ul class="symbole">
+    <li>$x_k$ alle optimierten Posen</li>
+    <li>$\mathcal E$ Menge der Kanten des Graphen</li>
+    <li>$r_{ij}$ Residuum der Kante $(i,j)$ aus F18</li>
+  </ul>
+</div>
+<p>Im Code von F20 werden die Knoten $x_i$ und $x_j$ jeder Kante aus der Kantenliste geholt. Der Fehler ist <code>measurements.Inv() @ node_i.Inv() @ node_j</code>, also genau $z_{ij}^{-1}(x_i^{-1}x_j)$. <code>error.Log()</code> liefert das Residuum mit der Form $(E, 6)$ für $E$ Kanten.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · SE(2) zum Rechnen von Hand</div>
+  <p>In der Ebene ist eine Pose $x = (t_x, t_y, \theta)$. Mit $R(\theta)$ als $2\times2$-Rotationsmatrix gilt</p>
+  $$x_a\,x_b = \big(t_a + R(\theta_a)\,t_b,\ \theta_a + \theta_b\big), \qquad x^{-1} = \big(-R(\theta)^T t,\ -\theta\big)$$
+  $$x_i^{-1}x_j = \big(R(\theta_i)^T(t_j - t_i),\ \theta_j - \theta_i\big), \qquad z^{-1}x = \big(R(\theta_z)^T(t_x - t_z),\ \theta_x - \theta_z\big)$$
+  <p>Das Residuum $r = \log(T_{err}) = (\rho, \varphi)$ hat als Winkelteil $\varphi = \theta_{err}$. Ist $\varphi = 0$, ist der Translationsteil genau die Translation $\rho = t_{err}$. Sonst gilt $\rho = V(\varphi)^{-1}t_{err}$ mit</p>
+  $$V(\varphi) = \frac{1}{\varphi}\begin{bmatrix} \sin\varphi & -(1 - \cos\varphi) \\ 1 - \cos\varphi & \sin\varphi \end{bmatrix}$$
+  <p>Für $\varphi = 90°$ ergibt das $V^{-1} = \frac{\pi}{4}\begin{bmatrix} 1 & 1 \\ -1 & 1 \end{bmatrix}$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Transformationsfehler in SE(2) (eigenes Beispiel)</div>
+  <p>Gegeben: $x_i = (1;\ 2;\ 90°)$, $x_j = (0;\ 5;\ 180°)$, Messung $z_{ij} = (2;\ 0;\ 90°)$.</p>
+  <ol>
+    <li>Relative Transformation $t_j - t_i = (-1;\ 3)$. Mit $R(90°)^T = \begin{bmatrix} 0 & 1 \\ -1 & 0 \end{bmatrix}$ wird daraus $(3;\ 1)$. Der Winkel ist $180° - 90° = 90°$. Also $x_i^{-1}x_j = (3;\ 1;\ 90°)$.</li>
+    <li>Fehler $T_{err} = z_{ij}^{-1}(x_i^{-1}x_j)$. Translation $R(90°)^T\big((3;\ 1) - (2;\ 0)\big) = R(90°)^T(1;\ 1) = (1;\ -1)$. Winkel $90° - 90° = 0°$. Also $T_{err} = (1;\ -1;\ 0°)$.</li>
+    <li>Residuum. Weil der Winkelfehler null ist, gilt $r_{ij} = \log(T_{err}) = (1;\ -1;\ 0)$.</li>
+  </ol>
+  <p>Kontrolle: Die Messung sagt $x_j$ bei $x_i z_{ij} = (1 + 0;\ 2 + 2;\ 180°) = (1;\ 4;\ 180°)$ voraus. Die Schätzung liegt bei $(0;\ 5)$, also um $(-1;\ 1)$ daneben. Im Rahmen der vorhergesagten Pose mit Blick nach $180°$ sind das $(1;\ -1)$.</p>
+</div>
+<div data-viz="k7-se2-fehler" data-title="Transformationsfehler in SE(2)" data-badge="Interaktiv">Eigene Vereinfachung von SE(3) auf SE(2). Ziehe die Posen $x_i$ (blau) und $x_j$ (rot) und drehe sie mit den Reglern. Die Messung $z_{ij}$ ist fest. Grau gestrichelt ist die Pose $x_i z_{ij}$, an der $x_j$ laut Messung liegen müsste. Im Readout stehen $x_i^{-1}x_j$, der Fehler $T_{err} = z_{ij}^{-1}(x_i^{-1}x_j)$ und das Residuum $r_{ij} = \log(T_{err})$. Liegt $x_j$ genau auf der grauen Pose, ist der Fehler null.</div>
+
+<h3 id="pypose3">Ergebnis in PyPose <span class="folie">F21</span></h3>
+<p>F21 zeigt die Trajektorie nach einer einzelnen Loop Closure mit wahrer Trajektorie, Prediction und korrigierter Trajektorie. Optimiert wird in SE(3) mit 6 Freiheitsgraden. Dargestellt ist die projizierte Position in 2D nach der Rücktransformation in SE(3). Die eine Loop Closure zieht die verrauschte Prediction deutlich an die wahre Trajektorie heran.</p>
+
+<h3 id="pgo-sowhat">So What · PGO <span class="folie">F22</span><span class="pruef">★ Prüfung</span></h3>
+<p>Transformationen sind das Fundament der Robotik. Räumliche Beziehungen, Bewegungsmodelle und Sensordaten lassen sich als SE(3)-Transformationen darstellen.</p>
+<div class="box merk">
+  <div class="box-title">Was wir mit PGO jetzt können <span class="anzahl">3</span> <span class="folie">F22</span></div>
+  <ol>
+    <li>Zustandsschätzung von Robotern, auch wenn der Zustand nicht direkt messbar oder beobachtbar ist</li>
+    <li>Lösung physikalischer Gleichungssysteme durch Optimierung</li>
+    <li>Weitere Anwendungen neben SLAM</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Weitere Anwendungen der Optimierung <span class="anzahl">3</span> <span class="folie">F22</span></div>
+  <ol>
+    <li>Inverse Kinematik</li>
+    <li>Model-Predictive Control</li>
+    <li>IMU-Integration und Kalibrierung</li>
+  </ol>
+</div>
+<p>Bis jetzt wurde nur über Messdaten optimiert. Der nächste Schritt ist die zusätzliche Optimierung über historische Daten. Das ist datengetriebene Robotik mit gelernter Wahrnehmung und Regelung.</p>
+
+<h2 id="semantic">Semantic SLAM <span class="folie">F24–F36</span></h2>
+<h3 id="semantic-ziele">Ziele und semantische Informationen <span class="folie">F24</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Ziele von Semantic SLAM <span class="anzahl">2</span> <span class="folie">F24</span></div>
+  <ol>
+    <li>Erhöhung der Robustheit von SLAM-Pipelines</li>
+    <li>Mitkartographierung semantischer Informationen für Planung und Regelung</li>
+  </ol>
+</div>
+<div class="box def">
+  <div class="box-title">Definition · Semantische Informationen</div>
+  <p>Semantische Informationen bringen Szenenverständnis, also »Kontext«, in die Verarbeitung von Sensordaten.</p>
+</div>
+<p>Semantik wird in Lidar-basiertem SLAM und in kamerabasiertem visual SLAM (VSLAM) verwendet. Motiviert ist das durch die Erfolge im maschinellen Lernen (ML).</p>
+<div class="box merk">
+  <div class="box-title">Semantik in der Datenverarbeitung <span class="anzahl">2</span> <span class="folie">F24</span></div>
+  <ol>
+    <li>Semantic Analysis erkennt thematische Zusammenhänge und Stimmung in Texten.</li>
+    <li>Semantic Segmentation segmentiert Bilder anhand des Bildinhalts.</li>
+  </ol>
+</div>
+
+<h3 id="semantic-daten">Semantische Datenverarbeitung <span class="folie">F25</span></h3>
+<p>Semantische Datenverarbeitung ist eine Disziplin der Computer Vision. Seit Natural Language Processing und Foundation Models verschmelzen die historischen Bereiche. Die Abbildung auf F25 zeigt eine semantische Segmentierung eines Waldwegs anhand des Prompts »grass« in natürlicher Sprache.</p>
+<div class="box merk">
+  <div class="box-title">Historische Bereiche der Computer Vision <span class="anzahl">3</span> <span class="folie">F25</span></div>
+  <ol>
+    <li>Recognition</li>
+    <li>Segmentation</li>
+    <li>Reconstruction</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Philosophien <span class="anzahl">2</span> <span class="folie">F25</span></div>
+  <ol>
+    <li>Ende-zu-Ende Lernen</li>
+    <li>Representation Learning plus klassische Planung und Regelung</li>
+  </ol>
+</div>
+
+<h3 id="semantic-anwendung">Anwendungsgebiete <span class="folie">F26</span></h3>
+<div class="box merk">
+  <div class="box-title">Erhöhung der Robustheit von SLAM durch Lernen <span class="anzahl">3</span> <span class="folie">F26</span></div>
+  <ol>
+    <li>Modulares Lernen, also Lernen einzelner Pipeline-Komponenten</li>
+    <li>Gekoppeltes Lernen, also gemeinsames Lernen voneinander abhängiger Größen</li>
+    <li>Generalisierung durch Reduktion und Schätzung von Unsicherheit</li>
+  </ol>
+</div>
+<p>Das zweite Anwendungsgebiet ist die Einbettung von Semantik in Karten. Semantische Inhalte wie eine Segmentierung werden mitkartographiert. Die Karte erfasst so räumliche Beziehungen und erlaubt Sprachabfragen.</p>
+
+<h3 id="modular">Modulares Lernen <span class="folie">F27</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Modulares Lernen</div>
+  <p>Einzelne Komponenten einer SLAM-Pipeline werden durch separat trainierte ML-Modelle ersetzt.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Einsatzgebiete modularen Lernens <span class="anzahl">4</span> <span class="folie">F27</span></div>
+  <ol>
+    <li>Schätzung von Tiefendaten</li>
+    <li>Schätzung des optischen Flusses</li>
+    <li>Schätzung visueller Odometrie</li>
+    <li>Erkennen von Loop Closure</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F27 zeigt ein Visual SLAM (D3VO), das Tiefe und Pose durch neuronale Netze schätzt. Ein Netz liefert Tiefe und Unsicherheit, ein zweites die relative Pose. Ein klassisches Back-End mit nichtlinearer Optimierung fügt alles zusammen.</p>
+
+<h3 id="fluss">Optischer Fluss <span class="folie">F28</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Optischer Fluss (Optical Flow)</div>
+  <p>Der optische Fluss ist ein Feld an Vektoren, die die Bewegung bekannter Pixel zwischen zwei Bildern beschreiben.</p>
+</div>
+<p>F28 zeigt drei kleine Pixelbilder, in denen sich eine Form verschiebt. Darunter stehen die Flussfelder von Bild 1 nach 2 und von 2 nach 3. Jeder Pfeil gehört zu einem Pixel der Form und zeigt, wohin es sich bewegt.</p>
+<div data-viz="k7-fluss" data-title="Optischer Fluss bei Eigenbewegung" data-badge="Interaktiv">Eigene Ergänzung. Eine Kamera bewegt sich vor einer Szene mit fernem Hintergrund und einer nahen Kiste in der Mitte. Wähle die Bewegung. Bei Vorwärtsfahrt zeigen die Pfeile vom Bildmittelpunkt weg, bei Seitwärtsfahrt alle zur Seite. Bei Translation sind die Pfeile auf der nahen Kiste länger, weil der Fluss mit $1/Z$ skaliert. Bei einer reinen Drehung hängt der Fluss nicht von der Tiefe ab. Ein bewegtes Objekt hat einen eigenen Fluss, der nicht zur Eigenbewegung passt. Genau diese Kopplung von Tiefe, Fluss und Ego-Motion nutzt das gekoppelte Lernen.</div>
+
+<h3 id="gekoppelt">Gekoppeltes Lernen <span class="folie">F29</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Gekoppeltes Lernen</div>
+  <p>Größen, die geometrisch voneinander abhängen, werden gemeinsam geschätzt.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Gemeinsam geschätzte Größen <span class="anzahl">3</span> <span class="folie">F29</span></div>
+  <ol>
+    <li>Tiefe</li>
+    <li>Optischer Fluss</li>
+    <li>Ego-Motion</li>
+  </ol>
+</div>
+<ul>
+  <li>Die Größen werden gemeinsam über mehrere, mit der Zeit wahrgenommene Perspektiven abgeschätzt.</li>
+  <li>Aktuell geht das nur für direkt aufeinanderfolgende Bildpaare.</li>
+  <li>Aktuelle Forschung ist die Analyse und rekursive Korrektur über alle bereits verarbeiteten Bilder. Das entspricht dem Unterschied zwischen Online SLAM und Full SLAM.</li>
+</ul>
+<p>Die Pipeline auf F29 bekommt zwei Bilder $t$ und $t+1$. Ein CNN mit geteilten Gewichten schätzt Tiefe, Bewegungsmasken und Fluss. Trainiert wird über den photometrischen Fehler und Vorwärts-Rückwärts-Bedingungen zwischen beiden Bildern.</p>
+<table>
+  <thead><tr><th></th><th>Modulares Lernen</th><th>Gekoppeltes Lernen</th></tr></thead>
+  <tbody>
+    <tr><td>Idee</td><td>einzelne Komponenten durch separat trainierte Modelle ersetzen</td><td>geometrisch abhängige Größen gemeinsam schätzen</td></tr>
+    <tr><td>Beispiele</td><td>Tiefe, optischer Fluss, visuelle Odometrie, Loop Closure</td><td>Tiefe, optischer Fluss und Ego-Motion zusammen</td></tr>
+    <tr><td>Training</td><td>je Komponente getrennt</td><td>gemeinsam über mehrere Perspektiven</td></tr>
+    <tr><td>Grenze laut Folie</td><td></td><td>nur direkt aufeinanderfolgende Bildpaare</td></tr>
+  </tbody>
+</table>
+
+<h3 id="unsicherheit">Umgang mit Unsicherheit <span class="folie">F30</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Umgang mit Unsicherheit <span class="anzahl">2</span> <span class="folie">F30</span></div>
+  <ol>
+    <li>Reduktion von Unsicherheit durch Ausblenden dynamischer Hindernisse</li>
+    <li>Schätzen von Unsicherheit einer Voraussage mit einem Bayesian Neural Network</li>
+  </ol>
+</div>
+<p><strong>Reduktion.</strong> SLAM nimmt eine statische Welt an (Static World Assumption). Dynamische Hindernisse sind darin Rauschen oder Fehler. Rauschen führt zu Unsicherheit. Die Lösung ist, dynamische Hindernisse wie Menschen auszublenden.</p>
+<p><strong>Schätzen.</strong> Die Unsicherheit einer Voraussage wird mitgeschätzt, zum Beispiel bei der Tiefenschätzung. Basis ist ein Bayesian (Convolutional) Neural Network. Es ist eine Erweiterung künstlicher neuronaler Netze.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Titel von F30</div>
+  <p>F30 heißt »Umgang mit Sicherheit«. Inhaltlich geht es um Unsicherheit, also um ihre Reduktion und ihre Schätzung.</p>
+</div>
+
+<h3 id="reduktion">Reduktion von Unsicherheit <span class="folie">F31</span></h3>
+<p>F31 zeigt das Konzept eines semantischen SLAMs (DS-SLAM), der dynamische Hindernisse ausblendet.</p>
+<ol>
+  <li>Aus dem RGB-Bild werden ORB-Features extrahiert.</li>
+  <li>Parallel segmentiert ein Netz (SegNet) das Bild semantisch, zum Beispiel in Personen.</li>
+  <li>Ein Moving Consistency Check prüft, welche Features sich bewegen.</li>
+  <li>Features auf bewegten Personen werden als Ausreißer entfernt.</li>
+  <li>Die übrigen Features gehen in die visuelle Odometrie.</li>
+  <li>Mit dem Tiefenbild entsteht eine semantische Octree-Karte.</li>
+</ol>
+<div data-viz="k7-dynamisch" data-title="Dynamische Objekte ausblenden" data-badge="Simulation">Eigenes Beispiel. Links fährt ein Roboter mit einem 2D-Laserscanner durch einen Raum, eine Person läuft quer durch. Rechts entsteht die Karte aus allen Scanpunkten. Ohne Maske hinterlässt die Person eine Spur von Artefakten (rot) in der Karte. Mit Maske verwirft eine simulierte Segmentierung die Punkte auf der Person. Senke die Erkennungsrate. Dann rutschen einzelne Personenpunkte durch, so wie bei einer unvollkommenen Segmentierung.</div>
+
+<h3 id="schaetzen">Schätzen von Unsicherheit <span class="folie">F32</span></h3>
+<table>
+  <thead><tr><th>Künstliches neuronales Netz</th><th>Bayesian Neural Network</th></tr></thead>
+  <tbody>
+    <tr><td>Direkte Voraussage einer Größe (z. B. Klassifizierung oder Regression)</td><td>Modelliert Bayes' Annahme. Die A-priori-Wahrscheinlichkeit wirkt sich auf die A-posteriori-Wahrscheinlichkeit aus.</td></tr>
+    <tr><td>Keine Abschätzung der Unsicherheit</td><td>Stochastisches neuronales Netz, trainiert durch Bayesian Inference</td></tr>
+    <tr><td>Lineare Regressionsmodelle (voll vernetzte Schichten), nichtlineare Aktivierung, Training durch Optimiser</td><td>Schätzt aleatorische und epistemische Unsicherheit</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Arten von Unsicherheit <span class="anzahl">2</span> <span class="folie">F32</span></div>
+  <ol>
+    <li>Aleatorische Unsicherheit, Unsicherheit durch Prozessrauschen</li>
+    <li>Epistemische Unsicherheit, Unsicherheit durch Mangel an Beobachtungen</li>
+  </ol>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Aleatorisch und epistemisch</div>
+  <p>In der Literatur ist aleatorische Unsicherheit das Rauschen, das in den Daten selbst steckt, also Mess- und Prozessrauschen. Sie bleibt auch mit beliebig vielen Daten bestehen. Epistemische Unsicherheit ist die Unsicherheit des Modells selbst. Sie ist groß, wo es kaum Trainingsdaten gab, und sinkt mit mehr Beobachtungen.</p>
+</div>
+
+<h3 id="bnn">Bayesian Neural Network <span class="folie">F33</span></h3>
+<p>F33 zeigt drei Netze mit Eingang, einer versteckten Schicht und Ausgang. Der Bias ist zur Übersicht weggelassen.</p>
+<ol>
+  <li>(a) Ein normales neuronales Netz mit festen Gewichten</li>
+  <li>(b) Ein stochastisches Netz, dessen Gewichte Wahrscheinlichkeitsverteilungen sind</li>
+  <li>(c) Ein stochastisches Netz, dessen Aktivierungen Wahrscheinlichkeitsverteilungen sind</li>
+</ol>
+<p>Zieht man aus den Verteilungen mehrere Netze, streuen ihre Vorhersagen. Die Streuung ist die geschätzte Unsicherheit.</p>
+<div data-viz="k7-bnn" data-title="Unsicherheit einer Vorhersage" data-badge="Interaktiv">Eigene Ergänzung. Als Stellvertreter für ein Bayesian Neural Network dient eine Bayes'sche Regression mit 15 Basisfunktionen. Ihre Gewichte sind Gauß-Verteilungen wie in F33 (b). Die Punkte sind Trainingsdaten in zwei Bereichen. Das blaue Band ist die epistemische Unsicherheit. Es ist schmal, wo Daten liegen, und wächst dazwischen und außerhalb. Das orange Band enthält zusätzlich die aleatorische Unsicherheit durch das Rauschen der Daten. Erhöhe das Rauschen. Dann wird das orange Band überall breiter. Erhöhe die Anzahl der Daten. Dann schrumpft nur das blaue Band. Ziehe die senkrechte Linie, um die Werte an einer Stelle abzulesen.</div>
+
+<h3 id="karten">Einbettung von Semantik in Karten <span class="folie">F34–F35</span></h3>
+<table>
+  <thead><tr><th></th><th>Geometrische Karten (bisher)</th><th>Semantische Karten</th></tr></thead>
+  <tbody>
+    <tr><td>Beispiele</td><td>Landmarken, Punktewolken, Meshes</td><td>3D-Segmentierungsmasken, Objektinstanzen</td></tr>
+    <tr><td>Stärke</td><td>nützlich für Kollisionsvermeidung, Regelung und statische Manipulation</td><td>semantischer Kontext für Planung und Regelung, z. B. textbasierte Navigation und Manipulation</td></tr>
+    <tr><td>Schwäche</td><td>eingeschränkte Informationsdichte für Planung</td><td></td></tr>
+  </tbody>
+</table>
+<p>F34 zeigt eine objektinstanzbasierte Karte eines Wohnzimmers. Gegenstände wie TV, Sofa, Teppich und Vorhang sind als beschriftete 3D-Boxen eingetragen. F35 zeigt großflächige semantische Kartographierung im Gelände. Von links nach rechts stehen Roboterwahrnehmung, geometrische Rekonstruktion, eine PCA über die Semantik und die Segmentierung.</p>
+
+<h3 id="semantic-sowhat">So What · Semantic SLAM <span class="folie">F36</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Vorteile von Semantic SLAM <span class="anzahl">3</span> <span class="folie">F36</span></div>
+  <ol>
+    <li>Mehr Flexibilität und Robustheit, weil Semantik Mehrdeutigkeiten in Wahrnehmung und Datenassoziation reduziert</li>
+    <li>Verbesserte Planung und Regelung, weil semantische Karten kontextbewusste Navigation und Interaktion erlauben</li>
+    <li>Vorteilhaft für dynamische, unstrukturierte Umgebungen</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Limitierungen von Semantic SLAM <span class="anzahl">2</span> <span class="folie">F36</span></div>
+  <ol>
+    <li>Modelle sind datengetrieben und domänensensitiv.</li>
+    <li>Annotierte Trainingsdaten in robotischen Outdoor- und Indoor-Domänen fehlen.</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Motivation für Foundation Models <span class="anzahl">2</span> <span class="folie">F36</span></div>
+  <ol>
+    <li>Große, multimodale Vortrainingsdaten kompensieren den Domänenmangel.</li>
+    <li>Zero- und Few-Shot-Semantik ohne zusätzliche Labels</li>
+  </ol>
+</div>
+<p>Foundation Models sind Thema von Kapitel 8.</p>
+
+<h2 id="kurzfragen">Kurzfragen</h2>
+<div class="kurzfragen">
+  <div class="kurzfrage"><div class="q">Nenne die vier Schritte der PGO nach Thrun.</div><div class="reveal">Initialisierung mit Motion Model und $u_{0:t}$, Linearisierung (Constraints in $\Omega$ und $\xi$), Reduktion auf $\tilde\Omega$ und $\tilde\xi$, Lösung mit $\Sigma_{0:t} = \tilde\Omega^{-1}$ und $\mu_{0:t} = \Sigma_{0:t}\tilde\xi$. Schritte 2 bis 4 werden iteriert.</div></div>
+  <div class="kurzfrage"><div class="q">Was enthalten $\tilde\Omega$ und $\tilde\xi$ nach der Reduktion?</div><div class="reveal">Nur noch die Beziehungen der Roboterposen untereinander, keine Karte. Die Landmarken werden danach aus $\Omega$ und der gelösten Trajektorie bestimmt.</div></div>
+  <div class="kurzfrage"><div class="q">Wozu dienen <code>zero_grad()</code>, <code>backward()</code> und <code>step()</code>?</div><div class="reveal">Gradienten auf null setzen, damit sie sich nicht aufsummieren. Gradienten per Auto-Differenzierung berechnen. Parameter mit $\theta \leftarrow \theta - \eta\nabla L$ aktualisieren.</div></div>
+  <div class="kurzfrage"><div class="q">Wie lautet der Transformationsfehler in PyPose und wie das Residuum?</div><div class="reveal">$T_{err} = z_{ij}^{-1}(x_i^{-1}x_j)$ und $r_{ij} = \log(T_{err})$, ein 6D-Vektor in $\mathfrak{se}(3)$ aus Translation und Rotation.</div></div>
+  <div class="kurzfrage"><div class="q">Warum optimiert man im Tangentialraum?</div><div class="reveal">Optimierer arbeiten in linearen Vektorräumen $\mathbb R^n$. SE(3) ist kein Vektorraum, die Komposition ist nichtlinear. Im Tangentialraum $\mathfrak{se}(3)$ gelten lokal euklidische Koordinaten.</div></div>
+  <div class="kurzfrage"><div class="q">Nenne die vier Frameworks für PGO von F16.</div><div class="reveal">Theseus, Ceres, PyPose, GTSAM.</div></div>
+  <div class="kurzfrage"><div class="q">Was unterscheidet aleatorische von epistemischer Unsicherheit?</div><div class="reveal">Aleatorisch entsteht durch Prozessrauschen und bleibt auch mit mehr Daten. Epistemisch entsteht durch Mangel an Beobachtungen und sinkt mit mehr Daten.</div></div>
+  <div class="kurzfrage"><div class="q">Welche zwei Limitierungen von Semantic SLAM nennt F36?</div><div class="reveal">Die Modelle sind datengetrieben und domänensensitiv. Annotierte Trainingsdaten in robotischen Domänen fehlen. Das motiviert Foundation Models.</div></div>
+</div>
+<p><a class="btn" href="../fragen.html#k7">Alle Fragen zu Kapitel 7 üben →</a></p>
+
+<div class="footer">Zusammenfassung von Foliensatz 7 (Schwaiger). Folienangaben beziehen sich auf die Nummer in der Fußzeile. PGO nach Probabilistic Robotics (Thrun, Burgard, Fox) Kapitel 11, Code in eigener Fassung. Eigene Ergänzungen sind violett markiert.</div>
+</main>
+</div>
+<script src="../vendor/katex/katex.min.js"></script>
+<script src="../vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/viz/k7.js"></script>
+</body>
+</html>

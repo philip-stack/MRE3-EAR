@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K2 Grundlagen Mapping · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-page="skript" data-root="../" data-kapitel="2">
+<div class="page">
+<aside class="toc"></aside>
+<main>
+
+<div class="kicker">Kapitel 2 · Foliensatz 2</div>
+<h1>Grundlagen Mapping</h1>
+<p class="lead">Mapping fügt viele Messungen mit bekannten Posen zu einer Karte zusammen. Dieses Kapitel stellt die Kartenformate vor, von Landmarken über Occupancy Grids bis zu Point Clouds und Meshes. Es zeigt speicheroptimierte Formen wie Octree und TSDF und leitet dann Occupancy Grid Mapping mit Log-Odds und dem inversen Messmodell her.</p>
+
+<h2 id="wiederholung">Zusammenfassung der ersten Einheit <span class="folie">F4</span></h2>
+<ul>
+  <li><strong>SLAM ist Voraussetzung</strong> für sensorbasierte Roboterregelung, also für Autonomie.</li>
+  <li>Der Fehler integriert sich mit der zurückgelegten Strecke auf. Quellen sind Fehler im Motion Model durch Schlupf und Fehler in den Messungen.</li>
+  <li>Die Lösung ist ein Wechsel aus Schätzung und Korrektur. Das Motion Model ist $p(x_t \mid u_t, x_{t-1})$.</li>
+  <li><strong>Online SLAM</strong> korrigiert nur die aktuelle Pose, <strong>Full SLAM</strong> alle vergangenen Posen.</li>
+</ul>
+<div class="box formel">
+  <div class="box-title">Formel · Linearisierte Kinematik eines differentiell angetriebenen Roboters</div>
+  $$x_t = x_{t-1} + v\cos(\theta_{t-1})\,\Delta t, \qquad y_t = y_{t-1} + v\sin(\theta_{t-1})\,\Delta t, \qquad \theta_t = \theta_{t-1} + \omega\,\Delta t$$
+  <ul class="symbole">
+    <li>$u_t = (v_t, \omega_t)$ Control mit linearer Geschwindigkeit in m/s und Winkelgeschwindigkeit in rad/s</li>
+    <li>$x_t = (x, y, \theta)$ State, Position in m und Orientierung in rad</li>
+    <li>$\Delta t$ Zeitschritt in s</li>
+  </ul>
+</div>
+
+<h2 id="datenquellen">Datenquellen <span class="folie">F6</span></h2>
+<p>Reale SLAM-Systeme unterscheiden sich vor allem in den Sensoren, die sie fusionieren. F6 zeigt dazu NVBlox, das aus visueller 3D-SLAM zusätzlich eine Costmap erzeugt.</p>
+<div class="box merk">
+  <div class="box-title">Beispiele für SLAM-Systeme und ihre Datenquellen <span class="anzahl">4</span> <span class="folie">F6</span></div>
+  <ol>
+    <li>SLAM Toolbox, 2D SLAM aus Odometrie und 2D-Laserscan</li>
+    <li>LIO-SAM, 3D SLAM aus IMU und 3D-Laserscan</li>
+    <li>NVBlox, 3D SLAM aus visueller Odometrie und Tiefenkamera</li>
+    <li>LVI-SAM, 3D SLAM aus IMU, 3D-Laserscan und RGB-Kamera</li>
+  </ol>
+</div>
+
+<h2 id="kartenmanipulation">Kartenmanipulation <span class="folie">F7</span><span class="pruef">★ Prüfung</span></h2>
+<div class="box def">
+  <div class="box-title">Definition · Mapping</div>
+  <p>Mapping ist die Zusammenführung mehrerer Paare aus Messung und Pose zu einer Karte. Geschätzt wird die A-Posteriori-Verteilung über die Karte $$p(m \mid z_{1:t}, x_{1:t})$$ Wie diese Verteilung aussieht, hängt von der mathematischen Repräsentation der Karte ab.</p>
+</div>
+<ul class="symbole">
+  <li>$m$ Karte (map)</li>
+  <li>$z_{1:t}$ alle Messungen bis zum Zeitpunkt $t$</li>
+  <li>$x_{1:t}$ alle Posen bis $t$, beim reinen Mapping bekannt</li>
+</ul>
+<p>Das Problem ist der Hypothesenraum (Probabilistic Robotics, Kapitel 9). Er ist kontinuierlich und hochdimensional und damit unendlich groß. In der Lokalisierung ist er ein kontinuierlicher Vektor der Länge 3, nämlich $(x, y, \theta)$. Beim SLAM kommt zur Lokalisierung die ganze Karte dazu. Die Leitfrage ist daher, wie man den Hypothesenraum eingrenzt.</p>
+<div class="box merk">
+  <div class="box-title">Beim Mapping zu beachten <span class="anzahl">4</span> <span class="folie">F7</span></div>
+  <ol>
+    <li>Kartengröße</li>
+    <li>Messrauschen</li>
+    <li>Mehrdeutigkeiten in der Umgebung</li>
+    <li>Schleifen</li>
+  </ol>
+</div>
+
+<h2 id="formate">Grundlegende Kartenformate <span class="folie">F8–F10</span></h2>
+<h3 id="formate-1">Landmarken und Occupancy Grid <span class="folie">F8</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Liste an Landmarken (2D/3D)</div>
+  <p>Wahrgenommene Landmarken in Weltkoordinaten. Sie hat einen geringen Speicherbedarf und lässt sich direkt aus Bildern und Laserscans extrahieren. Sie ist aber abhängig von der Landmarken-Detektion.</p>
+</div>
+<div class="box def">
+  <div class="box-title">Definition · Occupancy Grid (2D/3D)</div>
+  <p>Diskretisierte Felder repräsentieren die Befahrbarkeit, in 2D als Pixel, in 3D als Voxel. Ein Occupancy Grid entsteht direkt aus einem Laserscan. Nachteil ist, dass auch »freie« Pixel und Voxel explizit gespeichert werden.</p>
+</div>
+<p>Die Abbildung auf F8 zeigt eine mit Octomap erzeugte Karte in Form eines 3D Occupancy Grids.</p>
+
+<h3 id="formate-2">Point Cloud und Mesh <span class="folie">F9</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Point Cloud (3D)</div>
+  <p>Unstrukturierte Liste an Punkten im 3D-Raum. Die Umwelt wird nicht diskretisiert, und neue Messungen lassen sich leicht integrieren. Zwischen den Punkten liegt aber Abstand, eine Oberfläche gibt es nicht.</p>
+</div>
+<div class="box def">
+  <div class="box-title">Definition · Mesh (3D)</div>
+  <p>Unstrukturierte Liste an Polygonen, also eine Point Cloud plus eine Liste an Verbindungen zwischen den Punkten. Ein Mesh bildet eine geschlossene Fläche ab und lässt sich einfach in eine Point Cloud umwandeln. Die Aufintegration neuer Messungen geht nur indirekt, zum Beispiel über eine TSDF.</p>
+</div>
+<p>Die Abbildung auf F9 zeigt eine 3D Point Cloud mit RGB-Werten für jeden Punkt.</p>
+<table>
+  <thead><tr><th>Format</th><th>Inhalt</th><th>Vorteil</th><th>Nachteil</th></tr></thead>
+  <tbody>
+    <tr><td>Landmarken (2D/3D)</td><td>Landmarken in Weltkoordinaten</td><td>geringer Speicherbedarf, direkt aus Bildern und Laserscans</td><td>abhängig von der Landmarken-Detektion</td></tr>
+    <tr><td>Occupancy Grid (2D/3D)</td><td>Pixel bzw. Voxel mit Befahrbarkeit</td><td>direkte Bildung aus Laserscan</td><td>freie Zellen werden explizit gespeichert</td></tr>
+    <tr><td>Point Cloud (3D)</td><td>unstrukturierte Punktliste</td><td>keine Diskretisierung, leichte Integration neuer Messungen</td><td>Abstand zwischen Punkten, keine Oberfläche</td></tr>
+    <tr><td>Mesh (3D)</td><td>Point Cloud plus Verbindungen (Polygone)</td><td>geschlossene Fläche, einfache Konvertierung zu Point Cloud</td><td>indirekte Aufintegration (siehe TSDF)</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Grundlegende Kartenformate <span class="anzahl">4</span> <span class="folie">F8–F9</span></div>
+  <ol>
+    <li>Liste an Landmarken (2D/3D)</li>
+    <li>Occupancy Grid (2D Pixel, 3D Voxel)</li>
+    <li>Point Cloud (3D)</li>
+    <li>Mesh (3D)</li>
+  </ol>
+</div>
+<div data-viz="k2-formate" data-title="Dieselbe Szene in vier Kartenformaten">Eigene Vereinfachung in 2D. Ein Roboter (rot) hat an mehreren Posen einen 360°-Laserscan aufgenommen. Wähle das Kartenformat und die Zahl der Scans. Die Landmarkenliste kennt nur Ecken, die Wandform fehlt. Das Occupancy Grid speichert jede Zelle, auch freie und unbekannte. Ändere die Rasterweite und beobachte, wie der Speicher quadratisch wächst. Die Point Cloud kommt ohne Raster aus, hat aber Lücken zwischen den Punkten. Das Mesh verbindet benachbarte Punkte zu Linien, im 2D-Analogon statt zu Polygonen.</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Speicher eines Occupancy Grids (eigenes Beispiel)</div>
+  <p>Eine Halle misst $50\,\text{m} \times 40\,\text{m}$, die Auflösung ist $0{,}05\,$m, jede Zelle braucht 1 Byte.</p>
+  <ol>
+    <li>Zellen je Richtung $50 / 0{,}05 = 1000$ und $40 / 0{,}05 = 800$.</li>
+    <li>Zellen gesamt $1000 \cdot 800 = 800\,000$, also $800\,$kB.</li>
+    <li>Eine Liste von 200 Landmarken mit je drei float32 braucht $200 \cdot 12 = 2400\,$Byte.</li>
+  </ol>
+  <p>Halbiert man die Rasterweite, vervierfacht sich der Speicher des 2D-Grids. In 3D verachtfacht er sich.</p>
+</div>
+
+<h3 id="pc-mesh">Zusammenhang Point Cloud und Mesh <span class="folie">F10</span></h3>
+<p>Bei der Konvertierung von Mesh zu Point Cloud gehen die Verbindungen zwischen den Punkten verloren. Umgekehrt muss die Oberfläche eines Objekts rekonstruiert werden. F10 zeigt dazu vier Bilder desselben Objekts.</p>
+<ol>
+  <li>originale Point Cloud</li>
+  <li>Ball Pivoting</li>
+  <li>Alpha Shaping mit hohem Alpha</li>
+  <li>Alpha Shaping mit niedrigem Alpha</li>
+</ol>
+<p>Das Ergebnis hängt also vom Verfahren und seinen Parametern ab. Mit niedrigem Alpha entstehen Löcher in der Oberfläche.</p>
+
+<h2 id="fusion">Posenbasierte Point Cloud Fusion <span class="folie">F11–F13</span></h2>
+<p>Beispiel sind Point-Cloud-Messungen eines VLP-16 3D LiDAR. Die Pose kommt aus einem externen Tracking.</p>
+<div class="box merk">
+  <div class="box-title">Schritte der posenbasierten Point Cloud Fusion <span class="anzahl">3</span> <span class="folie">F11</span></div>
+  <ol>
+    <li>Einlesen der Point Cloud</li>
+    <li>Transformation in ein gemeinsames Koordinatensystem</li>
+    <li>Integration in die Karte</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Punktrate des VLP-16 <span class="folie">F11</span></div>
+  $$20\,\text{Hz}\cdot 16\ \text{Ebenen}\cdot\frac{360^\circ}{0{,}4^\circ} = 288\,000\ \text{Punkte pro Sekunde}$$
+  <ul class="symbole">
+    <li>20 Hz Umdrehungen pro Sekunde</li>
+    <li>16 Ebenen übereinander</li>
+    <li>$360^\circ / 0{,}4^\circ = 900$ Punkte je Umdrehung und Ebene</li>
+  </ul>
+</div>
+<p>Laut F11 ist nach etwa 20 Sekunden keine Echtzeitoperation mehr möglich, auf einer 12-Kern-CPU mit 128 GB RAM. Die Abbildung zeigt das posenbasierte Mapping einer großflächigen Außenszene nach etwa 10 Sekunden.</p>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Punktzahl und Speicher nach 20 s (Speicher eigene Ergänzung)</div>
+  <ol>
+    <li>Punkte $288\,000\ \text{s}^{-1} \cdot 20\,\text{s} = 5\,760\,000$.</li>
+    <li>Mit $x, y, z$ als float32 sind das 12 Byte je Punkt, also $5{,}76 \cdot 10^6 \cdot 12 = 69{,}12\,$MB.</li>
+  </ol>
+  <p>Ohne Downsampling wächst die Karte linear mit der Zeit, jede Sekunde um weitere 3,5 MB.</p>
+</div>
+<h3 id="fusion-code">Fusion im Code <span class="folie">F12–F13</span></h3>
+<p>F12 zeigt den Kern der Fusion in Python mit ROS und Open3D. Er besteht aus vier Schritten.</p>
+<ol>
+  <li>Die Transformation vom Sensor-Frame in den Karten-Frame zum Zeitstempel der Cloud wird per <code>lookup_transform</code> geholt und in eine 4×4-Transformationsmatrix umgewandelt.</li>
+  <li>Die Cloud wird nach Open3D konvertiert, mit der Matrix transformiert und zur bisherigen Karte addiert.</li>
+  <li>Optional wird die Karte mit <code>voxel_down_sample(3.0)</code> verkleinert.</li>
+  <li>Das Ergebnis wird als ROS-Nachricht zur Visualisierung veröffentlicht.</li>
+</ol>
+<p>F13 zeigt das Ergebnis mit Voxel Downsampling nach etwa einer Minute Mapping. Downsampling hält die Karte damit länger verarbeitbar.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Voxel Downsampling</div>
+  <p>Der Raum wird in ein Raster aus Würfeln der Kantenlänge $v$ geteilt. Alle Punkte in einem Voxel werden durch einen Punkt ersetzt, in Open3D durch ihren Mittelwert. Die Punktdichte ist damit nach oben begrenzt. Fährt der Roboter immer wieder durch dieselbe Gegend, wächst die Karte kaum noch.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Voxelgröße 3.0</div>
+  <p>Der Parameter von <code>voxel_down_sample</code> ist die Voxelkantenlänge in der Einheit der Cloud. Bei Metern bedeutet 3.0 einen Punkt je 3 m Würfel. Das ist eine sehr grobe Karte für eine großflächige Außenszene. Für Innenräume sind Werte im Zentimeterbereich üblich.</p>
+</div>
+<div data-viz="k2-fusion" data-title="Posenbasierte Fusion mit Voxel Downsampling">Eigene Vereinfachung in 2D. Links liegt der aktuelle Scan im Sensor-Koordinatensystem, so wie er eingelesen wird. Rechts wird er mit der bekannten Pose ins Welt-System transformiert (orange) und in die Karte (blau) integriert. Klicke mehrmals auf »Nächster Scan« oder starte die Animation. Mit Voxelgröße 0 wächst die Karte mit jedem Scan um alle Punkte. Mit Voxel Downsampling bleibt sie fast konstant, sobald die Umgebung einmal gesehen ist.</div>
+
+<h2 id="speicheroptimiert">Speicheroptimierte Kartenmanipulation <span class="folie">F14–F15</span></h2>
+<h3 id="octree">Octree und KD-Tree <span class="folie">F14</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Octree</div>
+  <p>Jedes Voxel wird nach Bedarf in 8 Voxel unterteilt. In Bereichen mit mehr Detail entstehen so kleinere Voxel. Octree SLAM ist zum Beispiel Octomap.</p>
+</div>
+<div class="box def">
+  <div class="box-title">Definition · K-Dimensional Tree (KD-Tree)</div>
+  <p>Eine Generalisierung des Octrees. Die Voxel werden anhand von K Dimensionen unterteilt. Der KD-Tree ist die Basis für die Suche in großen Pointclouds.</p>
+</div>
+<p>Die Abbildung auf F14 zeigt einen Octree als Würfel und als Baum mit belegten, freien und unterteilten Knoten. Darunter steht dieselbe Karte in mehreren Auflösungen. Durch Weglassen bestimmter Ebenen im Octree kann man die Qualität gespeicherter Karten dynamisch verändern.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · KD-Tree in der Literatur</div>
+  <p>Ein klassischer KD-Tree ist ein Binärbaum. Jeder Knoten teilt den Raum mit einer Ebene entlang nur einer Achse, meist am Median der Punkte, und die Achse wechselt von Ebene zu Ebene. Ein Octree teilt dagegen in allen drei Achsen gleichzeitig in der Mitte und hat 8 Kinder. »Generalisierung« meint auf F14, dass der KD-Tree für beliebig viele Dimensionen K funktioniert.</p>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Voxel je Octree-Ebene (eigene Ergänzung)</div>
+  $$a_d = \frac{L}{2^d}, \qquad N_d = 8^d$$
+  <ul class="symbole">
+    <li>$L$ Kantenlänge des Wurzelvoxels in m</li>
+    <li>$d$ Ebene, die Wurzel hat $d = 0$</li>
+    <li>$a_d$ Voxelkante auf Ebene $d$ in m</li>
+    <li>$N_d$ Anzahl Voxel auf Ebene $d$ bei voller Unterteilung, im 2D-Quadtree $4^d$</li>
+  </ul>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Octree-Ebenen (eigenes Beispiel)</div>
+  <p>Gegeben ist ein Wurzelwürfel mit $L = 16\,$m, gesucht ist eine Auflösung von $0{,}25\,$m.</p>
+  <ol>
+    <li>$16 / 0{,}25 = 64 = 2^6$, also braucht man 6 Ebenen unter der Wurzel.</li>
+    <li>Ein volles Gitter hätte $8^6 = 262\,144$ Voxel.</li>
+    <li>Der Octree teilt nur Voxel, in denen Hindernis und freier Raum gemischt sind. Homogene Bereiche bleiben große Voxel.</li>
+  </ol>
+</div>
+<div data-viz="k2-quadtree" data-title="Quadtree als 2D-Analogon des Octrees">Eigene Vereinfachung. Ein Quadtree teilt eine Zelle in 4 statt 8 Kinder, sonst funktioniert er wie ein Octree. Gestrichelt sind die wahren Hindernisse. Klicke auf eine orange (gemischte) Zelle, um sie zu teilen, oder verfeinere alle gemischten Zellen um eine Ebene. Freie und belegte Zellen bleiben groß. Der Regler »Anzeige bis Ebene« lässt Ebenen weg, so wie F14 die Kartenqualität dynamisch verändert. Vergleiche die Zahl der Blätter mit dem vollen Raster $4^d$.</div>
+
+<h3 id="esdf-tsdf">ESDF und TSDF <span class="folie">F15</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Euclidean Signed Distance Function (ESDF)</div>
+  <p>Der Abstand eines Pixels, Voxels oder Punkts zum nächsten Hindernis.</p>
+</div>
+<div class="box def">
+  <div class="box-title">Definition · Truncated Signed Distance Function (TSDF)</div>
+  <p>Eine trunkierte, in einem bestimmten Bereich festgelegte ESDF. Hindernisse in zu hohem Abstand sind nicht relevant. TSDF wird zum Beispiel für TSDF SLAM verwendet.</p>
+</div>
+<p>Die Abbildung auf F15 zeigt die 2D TSDF eines wahrgenommenen Hindernisses. Ein Roboter blickt nach oben auf eine Wand. Nur innerhalb seines Field of View gibt es Werte. Die Farbskala reicht von $\text{tsdf}(x, y) = -1$ über $0$ auf der Oberfläche bis $1$. Vor der Wand liegen die positiven Werte, in der Wand die negativen. Weiter weg ist der Wert konstant, also trunkiert.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Vorzeichen und Normierung</div>
+  <p>»Signed« heißt, dass der Abstand im freien Raum positiv und im Hindernis negativ ist. Die Folie nennt das Vorzeichen nicht ausdrücklich, die Skala auf F15 zeigt es aber. Eine übliche Normierung auf $[-1, 1]$ ist $$\text{tsdf}(x) = \operatorname{clamp}\left(\frac{d(x)}{\tau}, -1, 1\right)$$ mit dem vorzeichenbehafteten Abstand $d$ zur Oberfläche in m und der Trunkierung $\tau$ in m. In TSDF-Fusion wird $d$ meist entlang des Sehstrahls gemessen. Aus der TSDF lässt sich über den Nulldurchgang ein Mesh extrahieren. Deshalb verweist F9 beim Mesh auf die TSDF.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · TSDF-Werte entlang eines Strahls (eigenes Beispiel)</div>
+  <p>Eine Wand liegt $4\,$m vor dem Roboter, $\tau = 0{,}5\,$m.</p>
+  <ol>
+    <li>Punkt bei $3{,}8\,$m, $d = 4 - 3{,}8 = 0{,}2\,$m, $\text{tsdf} = 0{,}2 / 0{,}5 = 0{,}4$.</li>
+    <li>Punkt bei $3\,$m, $d = 1\,$m, $1 / 0{,}5 = 2$ wird auf $1$ trunkiert.</li>
+    <li>Punkt bei $4{,}1\,$m hinter der Oberfläche, $d = -0{,}1\,$m, $\text{tsdf} = -0{,}2$.</li>
+  </ol>
+  <p>Kontrolle: Nur Punkte mit $|d| < \tau$ haben Werte zwischen $-1$ und $1$. Sie tragen die Information über die Oberfläche.</p>
+</div>
+<div data-viz="k2-tsdf" data-title="ESDF und TSDF in 2D">Eigene Vereinfachung. Ziehe den Roboter, drehe ihn und ändere den Öffnungswinkel. Klicke eine Zelle an, um ihre Werte im Readout zu sehen. Die ESDF gilt für die ganze Karte, die Linien markieren jeden Meter Abstand. Die TSDF gibt es nur im Sichtfeld und nur bis $\tau$ hinter der Oberfläche. Mit kleinem $\tau$ wird das informative Band um die Oberfläche schmal. Die Werte sind hier entlang des Sehstrahls gemessen.</div>
+
+<h2 id="radiance">Ausblick erweiterte Kartenformate <span class="folie">F16–F17</span></h2>
+<p>Radiance Fields lernen eine Rendering-Funktion und damit implizit eine Karte aus Messungen.</p>
+<div class="box merk">
+  <div class="box-title">Radiance Fields als Mapping <span class="anzahl">3</span> <span class="folie">F16</span></div>
+  <ol>
+    <li>Trainingsdaten = Messungen + Posen</li>
+    <li>Modelltraining = Mappingvorgang</li>
+    <li>Inference = »Auslesen« der statischen Karte</li>
+  </ol>
+</div>
+<table>
+  <thead><tr><th></th><th>Neural Radiance Fields</th><th>Gaussian Splatting</th></tr></thead>
+  <tbody>
+    <tr><td>Karte</td><td>implizit in einem voll vernetzten neuronalen Netz</td><td>Liste an anisotropen 3D-Gauß-Verteilungen</td></tr>
+    <tr><td>Rendering</td><td>Ray-Tracing</td><td>Rasterisierung</td></tr>
+    <tr><td>Training</td><td>gängige Deep-Learning-Frameworks, meist PyTorch</td><td>kein Detail auf der Folie</td></tr>
+  </tbody>
+</table>
+<p>F17 zeigt eine NeRF-Karte einer Innenraumszene aus Point-SLAM.</p>
+
+<h2 id="ogm">Occupancy Grid Mapping <span class="folie">F19–F25</span></h2>
+<h3 id="ogm-idee">Idee <span class="folie">F19</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Eigenschaften von Occupancy Grid Mapping <span class="anzahl">4</span> <span class="folie">F19</span></div>
+  <ol>
+    <li>Mapping mit bekannten Posen. Ziel ist die probabilistische Fusion (redundanter) Messungen zu einer Karte.</li>
+    <li>Basiert auf dem binären Bayes Filter.</li>
+    <li>Schätzt die A-Posteriori-Verteilung über die Karte $p(m \mid z_{1:t}, x_{1:t})$.</li>
+    <li>Konvergiert nach wenigen Updates zu einem annähernd binären Occupancy Grid.</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F19 zeigt oben die rohen Laserscans entlang des Pfads und unten das daraus entstandene Grid.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Kein SLAM</div>
+  <p>F19 bis F25 stehen unter der Überschrift »SLAM Lösungsansätze«. Occupancy Grid Mapping setzt aber bekannte Posen voraus und schätzt nur die Karte. Es ist also Mapping, kein SLAM. F26 sagt das selbst, am Ende von Vorlesung 2 gibt es noch kein SLAM.</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Binärer Bayes Filter je Zelle</div>
+  <p>Jede Zelle $m_i$ hat nur zwei Zustände, belegt oder frei. Ihr Zustand ändert sich nicht mit der Zeit. Die Zellen werden unabhängig voneinander geschätzt, deshalb zerfällt $p(m \mid z_{1:t}, x_{1:t})$ in ein Produkt über die Zellen $\prod_i p(m_i \mid z_{1:t}, x_{1:t})$.</p>
+</div>
+
+<h3 id="ogm-sweeps">Beispiel mit Ultraschall <span class="folie">F20</span></h3>
+<p>F20 zeigt Occupancy Grid Mapping anhand von Ultraschall-Sweeps. Viele einzelne, unscharfe Kegel werden addiert. Am Ende entsteht ein klares Grid des Raums. Einzelne Messungen sind schwach, erst die Fusion vieler Messungen ergibt die Karte.</p>
+
+<h3 id="ogm-algo">Algorithmus <span class="folie">F21</span></h3>
+<p>F21 zeigt den Algorithmus aus Probabilistic Robotics. Hier in eigener Schreibweise.</p>
+<div class="box formel">
+  <div class="box-title">Algorithmus · occupancy_grid_mapping($\{l_{t-1,i}\}, x_t, z_t$)</div>
+  $$\begin{aligned}
+  &1{:}\ \ \text{für alle Zellen } m_i \\
+  &2{:}\ \ \quad \text{falls } m_i \text{ im Wahrnehmungsbereich von } z_t \\
+  &3{:}\ \ \quad\quad l_{t,i} = l_{t-1,i} + \text{inverse\_sensor\_model}(m_i, x_t, z_t) - l_0 \\
+  &4{:}\ \ \quad \text{sonst} \\
+  &5{:}\ \ \quad\quad l_{t,i} = l_{t-1,i} \\
+  &6{:}\ \ \text{return } \{l_{t,i}\}
+  \end{aligned}$$
+  <ul class="symbole">
+    <li>$l_{t,i}$ Log-Odds der Zelle $i$ zum Zeitpunkt $t$</li>
+    <li>$x_t$ bekannte Pose, $z_t$ Messung</li>
+    <li>$l_0$ Prior in Log-Odds</li>
+  </ul>
+</div>
+
+<h3 id="logodds">Log-Odds <span class="folie">F22</span></h3>
+<p>Die Wahrscheinlichkeit wird mit dem Logarithmus dargestellt, als log odds. Das vermeidet numerische Instabilitäten bei $p \approx 1$ und $p \approx 0$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Log-Odds, inverses Sensormodell und Prior</div>
+  $$l_{t,i} = \log\frac{p(m_i \mid z_{1:t}, x_{1:t})}{1 - p(m_i \mid z_{1:t}, x_{1:t})}$$
+  $$\text{inverse\_sensor\_model}(m_i, x_t, z_t) = \log\frac{p(m_i \mid z_t, x_t)}{1 - p(m_i \mid z_t, x_t)}$$
+  $$l_0 = \log\frac{p(m_i = 1)}{p(m_i = 0)} = \log\frac{p(m_i)}{1 - p(m_i)}$$
+  <ul class="symbole">
+    <li>$p(m_i \mid z_{1:t}, x_{1:t})$ Belegungswahrscheinlichkeit nach allen Messungen</li>
+    <li>$p(m_i \mid z_t, x_t)$ Belegungswahrscheinlichkeit aus nur der aktuellen Messung</li>
+    <li>$p(m_i)$ Prior, ohne jede Messung. Bei $p(m_i) = 0{,}5$ ist $l_0 = 0$.</li>
+    <li>$\log$ ist der natürliche Logarithmus, im Code <code>np.log</code></li>
+  </ul>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Warum man Log-Odds addiert</div>
+  <p>Der binäre Bayes Filter multipliziert in jedem Schritt die Odds $\frac{p}{1-p}$ mit dem Faktor der Messung. Der Logarithmus macht aus der Multiplikation eine Addition. Ohne Taschenrechner rechnet man daher am bequemsten in Odds. Treffer mit $p_{occ} = 0{,}75$ multiplizieren die Odds mit $3$, Freimessungen mit $p_{free} = 0{,}25$ mit $\tfrac13$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Zellupdate über drei Scans (eigenes Beispiel)</div>
+  <p>Prior $p_0 = 0{,}5$, also $l_0 = 0$. Die Zelle wird zweimal mit $p_{occ} = 0{,}75$ als belegt gemessen, dann einmal als frei. Gegeben $\ln 3 \approx 1{,}099$.</p>
+  <ol>
+    <li>Log-Odds der Treffer $\ln\frac{0{,}75}{0{,}25} = \ln 3 \approx 1{,}099$.</li>
+    <li>Nach zwei Treffern $l = 0 + 2\cdot 1{,}099 = 2{,}197$. Odds $3 \cdot 3 = 9$, also $p = \frac{9}{10} = 0{,}9$.</li>
+    <li>Freimessung mit $p_{free} = 0{,}25$, also $l_{free} = -\ln 3$. Danach $l = 1{,}099$, Odds $3$, $p = 0{,}75$.</li>
+    <li>Freimessung stattdessen mit $p_{free} = 0{,}45$ wie auf F25. Odds $9 \cdot \frac{9}{11} = \frac{81}{11}$, also $p = \frac{81}{92} \approx 0{,}880$.</li>
+  </ol>
+  <p>Kontrolle: Rückrechnung mit $p = 1 - \frac{1}{1 + e^{l}}$, bei $l = 2{,}197$ ist $e^l = 9$ und $p = 1 - \frac{1}{10} = 0{,}9$.</p>
+</div>
+
+<h3 id="irsm">Inverse Measurement Model <span class="folie">F23</span></h3>
+<p>F23 zeigt den Algorithmus für das inverse Messmodell eines Range-Sensors aus Probabilistic Robotics. Hier in eigener Schreibweise.</p>
+<div class="box formel">
+  <div class="box-title">Algorithmus · inverse_range_sensor_model($m_i, x_t, z_t$)</div>
+  $$\begin{aligned}
+  &2{:}\ \ (x_i, y_i) \text{ Schwerpunkt von } m_i \\
+  &3{:}\ \ r = \sqrt{(x_i - x)^2 + (y_i - y)^2} \\
+  &4{:}\ \ \phi = \operatorname{atan2}(y_i - y, x_i - x) - \theta \\
+  &5{:}\ \ k = \operatorname{argmin}_j |\phi - \theta_{j,sens}| \\
+  &6{:}\ \ \text{falls } r > \min(z_{max}, z_t^k + \alpha/2) \text{ oder } |\phi - \theta_{k,sens}| > \beta/2 \\
+  &7{:}\ \ \quad \text{return } l_0 \\
+  &8{:}\ \ \text{falls } z_t^k < z_{max} \text{ und } |r - z_t^k| < \alpha/2 \\
+  &9{:}\ \ \quad \text{return } l_{occ} \\
+  &10{:}\ \text{falls } r \le z_t^k \\
+  &11{:}\ \quad \text{return } l_{free}
+  \end{aligned}$$
+  <ul class="symbole">
+    <li>$(x, y, \theta)$ Roboterpose $x_t$</li>
+    <li>$r$ Abstand der Zelle in m, $\phi$ Winkel der Zelle relativ zur Blickrichtung</li>
+    <li>$\theta_{j,sens}$ Winkel von Strahl $j$, $z_t^k$ gemessene Distanz des Strahls $k$ in m</li>
+    <li>$z_{max}$ maximale Reichweite in m, $\alpha$ Dicke der Hindernisse in m, $\beta$ Breite eines Strahls</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Name des Algorithmus</div>
+  <p>Die Folien F23 bis F25 heißen »Inverse Measurement Model«, im Algorithmus von F21 steht inverse_sensor_model. In Probabilistic Robotics heißt der Algorithmus von F23 inverse_range_sensor_model. Gemeint ist überall dasselbe. Das Modell schließt von der Messung auf die Belegung einer Zelle, also umgekehrt zum Measurement Model $p(z_t \mid x_t, m)$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Zellen einordnen (eigenes Beispiel)</div>
+  <p>Roboter bei $(0;\ 0;\ 90^\circ)$, ein Strahl mit $\theta_{sens} = 0^\circ$ misst $z = 4\,$m. Es gilt $z_{max} = 8\,$m, $\alpha = 0{,}5\,$m, $\beta = 10^\circ$.</p>
+  <ol>
+    <li>Zelle $(0;\ 2)$ hat $r = 2$, $\phi = 0^\circ$. Bedingung 6 gilt nicht, weil $2 < \min(8;\ 4{,}25)$. Bedingung 8 gilt nicht, weil $|2 - 4| = 2 > 0{,}25$. Wegen $2 \le 4$ folgt $l_{free}$.</li>
+    <li>Zelle $(0;\ 4{,}2)$ hat $r = 4{,}2$. Bedingung 6 gilt nicht, aber $|4{,}2 - 4| = 0{,}2 < 0{,}25$, also $l_{occ}$.</li>
+    <li>Zelle $(0;\ 5)$ hat $r = 5 > 4{,}25$, also $l_0$. Sie liegt hinter dem Hindernis.</li>
+    <li>Zelle $(3;\ 4)$ hat $r = 5$ und $\phi = 53{,}13^\circ - 90^\circ = -36{,}87^\circ$. Die Abweichung zum Strahl ist größer als $\beta/2 = 5^\circ$, also $l_0$.</li>
+  </ol>
+</div>
+
+<h3 id="irsm-bild">Belegte, freie und ungesehene Felder <span class="folie">F24</span><span class="pruef">★ Prüfung</span></h3>
+<p>F24 zeigt das Inverse Measurement Model eines 1D-Laserscanners. Ein Strahl geht vom Roboter nach oben. Die Zellen auf dem Strahl vor dem Messpunkt sind grau, die Zelle mit dem Messpunkt ist dunkel, alle anderen sind weiß.</p>
+<table>
+  <thead><tr><th>Legende F24</th><th>Wert</th><th>Bedeutung</th></tr></thead>
+  <tbody>
+    <tr><td>Befahrbares Feld (grau)</td><td>$l_{free} < l_0$</td><td>auf dem Strahl vor dem Messpunkt</td></tr>
+    <tr><td>Hindernis (dunkel)</td><td>$l_{occ} > l_0$</td><td>Zelle mit dem Messpunkt</td></tr>
+    <tr><td>Ungesehenes Feld (weiß)</td><td>$l_0$</td><td>außerhalb des Strahls oder dahinter</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Rückgabewerte des Inverse Measurement Models <span class="anzahl">3</span> <span class="folie">F23–F24</span></div>
+  <ol>
+    <li>Belegtes Feld (Hindernis) $l_{occ} > l_0$</li>
+    <li>Freies, befahrbares Feld $l_{free} < l_0$</li>
+    <li>Ungesehenes Feld $l_0$</li>
+  </ol>
+</div>
+<p>In modernen Implementierungen bekommen die Ränder der Messung niedrigere Wahrscheinlichkeiten, weil dort die Unsicherheit höher ist.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · »≈1« und »≈0« sind Wahrscheinlichkeiten</div>
+  <p>F24 schreibt »Belegtes Feld $l_{occ} > l_0$, z. B. ≈1« und »Freies Feld $l_{free} < l_0$, z. B. ≈0«. Das sind Wahrscheinlichkeitswerte. In Log-Odds gilt bei $p_0 = 0{,}5$ dagegen $l_0 = 0$, $l_{occ} > 0$ und $l_{free} < 0$. Auch die Legende setzt $p(m_i \mid z_t, x_t) = l_{free}$ und vermischt damit Wahrscheinlichkeit und Log-Odds. Die Ungleichungen $l_{occ} > l_0 > l_{free}$ selbst stimmen in beiden Darstellungen.</p>
+</div>
+<div data-viz="k2-irsm" data-title="Inverse Range Sensor Model eines Strahlenfächers">Der Roboter unten misst mit mehreren Strahlen (rot gepunktet) ein schräges Hindernis (orange). Jede Zelle wird mit dem Algorithmus von F23 eingeordnet, grau $l_{free}$, blau $l_{occ}$, weiß $l_0$. Klicke eine Zelle an, rechts erscheinen $r$, $\phi$, der gewählte Strahl $k$ und welche Bedingung greift. Probiere ein großes $\alpha$ (dicke Hindernisse), ein kleines $\beta$ (dünne Strahlen mit Lücken dazwischen) und ein kleines $z_{max}$. Strahlen ohne Treffer markieren bis $z_{max}$ frei, aber nie belegt.</div>
+
+<h3 id="ogm-code">Occupancy Grid Mapping in Code <span class="folie">F25</span></h3>
+<p>F25 zeigt ein Beispiel mit einem 1D-Laserscanner mit $p_{occ} = 0{,}75$ und $p_{free} = 0{,}45$. Die volle Implementierung ist robot_laser_grid_mapping auf GitHub.</p>
+<pre><code>def log2prob(l):
+    return 1 - (1/(1+np.exp(l)))
+
+def prob2log(p):
+    return np.log(p/(1-p))
+
+# Update (Zelle belegt):
+gridmap[ip,jp] += prob2log(0.75) - prob2log(0.5)</code></pre>
+<div class="box formel">
+  <div class="box-title">Formel · Umrechnung und Update aus F25</div>
+  $$l = \ln\frac{p}{1-p}, \qquad p = 1 - \frac{1}{1 + e^{l}}$$
+  $$\text{gridmap}[i_p, j_p] \mathrel{+}= \text{prob2log}(0{,}75) - \text{prob2log}(0{,}5) = 1{,}099 - 0$$
+  <ul class="symbole">
+    <li>$i_p, j_p$ Index der getroffenen Zelle</li>
+    <li>$\text{prob2log}(0{,}5) = l_0 = 0$, das ist das $-l_0$ aus F21</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Schwache Freiheits-Evidenz mit $p_{free} = 0{,}45$</div>
+  <p>$\text{prob2log}(0{,}45) = \ln\frac{0{,}45}{0{,}55} \approx -0{,}2$. Ein Treffer zählt mit $+1{,}1$ also gut fünfmal so viel wie eine Freimessung. Freie Zellen konvergieren damit langsam, und ein Hindernis verschwindet erst nach vielen Freimessungen. Bei Thrun sind die Werte symmetrischer. Die Folie zeigt nur das Update für belegte Zellen. Für freie gilt analog $+\text{prob2log}(0{,}45) - \text{prob2log}(0{,}5)$.</p>
+</div>
+<div data-viz="k2-ogm" data-title="Occupancy Grid Mapping mit Log-Odds">Eigene Simulation mit bekannten Posen. Der Roboter fährt durch den Raum (grün gestrichelt sind die wahren Wände) und fusioniert jeden 360°-Scan in das Grid. Grau ist $p = 0{,}5$ (unbekannt). Freie Zellen nehmen die Hintergrundfarbe an, belegte die Textfarbe. Starte die Animation und beobachte, wie das Grid nach wenigen Updates fast binär wird. Klicke eine Zelle an, unten erscheint ihr Verlauf von $p$. Mit den Startwerten von F25 ($p_{free} = 0{,}45$) nähern sich freie Zellen nur langsam $p = 0$. Stelle $p_{free} = 0{,}2$ ein und vergleiche. Mit »Posen mit Odometriefehler« verschmiert die Karte. Das zeigt, warum man SLAM braucht.</div>
+
+<h2 id="sowhat">Mapping, so what? <span class="folie">F26</span></h2>
+<ul>
+  <li>Am Ende von Vorlesung 2 gibt es noch kein SLAM. Die Ansätze bis jetzt sind Lokalisierung und Mapping getrennt.</li>
+  <li>Die Lösung ist eine gemeinsame Optimierung des Roboterzustands und der Karte.</li>
+  <li>Als Nächstes kommen fundamentale probabilistische SLAM-Algorithmen. Die detaillierten Algorithmen arbeiten alle mit 2D-Laserscan und Landmarken, also mit einer spärlichen Karte.</li>
+  <li>Zusätzliches Mapping, etwa ein 2D Occupancy Grid, erzeugt eine dichte Karte.</li>
+  <li>State of the Art lokalisiert in dichten Karten, siehe die Kartentypen dieses Kapitels.</li>
+</ul>
+
+<h2 id="kurzfragen">Kurzfragen</h2>
+<div class="kurzfragen">
+  <div class="kurzfrage"><div class="q">Welche Verteilung schätzt Mapping, und was ist dabei bekannt?</div><div class="reveal">$p(m \mid z_{1:t}, x_{1:t})$. Messungen und Posen sind bekannt, nur die Karte wird geschätzt.</div></div>
+  <div class="kurzfrage"><div class="q">Welcher Nachteil des Occupancy Grids steht auf F8?</div><div class="reveal">Auch freie Pixel bzw. Voxel werden explizit gespeichert.</div></div>
+  <div class="kurzfrage"><div class="q">Wie viele Punkte pro Sekunde liefert der VLP-16 auf F11?</div><div class="reveal">$20 \cdot 16 \cdot 360/0{,}4 = 288\,000$ Punkte pro Sekunde.</div></div>
+  <div class="kurzfrage"><div class="q">Wie groß ist ein Voxel auf Ebene 4 eines Octrees mit 8 m Wurzelkante, und wie viele gibt es?</div><div class="reveal">$8 / 2^4 = 0{,}5\,$m, bei voller Unterteilung $8^4 = 4096$ Voxel.</div></div>
+  <div class="kurzfrage"><div class="q">Was unterscheidet TSDF von ESDF?</div><div class="reveal">Die TSDF ist trunkiert und nur in einem bestimmten Bereich um die Oberfläche festgelegt. Weit entfernte Hindernisse sind nicht relevant.</div></div>
+  <div class="kurzfrage"><div class="q">Welche Wahrscheinlichkeit hat eine Zelle mit $l = 0$, und welche mit $l = \ln 9$?</div><div class="reveal">$l = 0$ heißt $p = 0{,}5$. $l = \ln 9$ heißt Odds 9, also $p = 0{,}9$.</div></div>
+  <div class="kurzfrage"><div class="q">Wann gibt inverse_range_sensor_model $l_0$ zurück?</div><div class="reveal">Wenn $r > \min(z_{max}, z_t^k + \alpha/2)$ oder $|\phi - \theta_{k,sens}| > \beta/2$, die Zelle also hinter dem Hindernis, außerhalb der Reichweite oder neben dem Strahl liegt.</div></div>
+  <div class="kurzfrage"><div class="q">Warum ist Occupancy Grid Mapping kein SLAM?</div><div class="reveal">Es setzt bekannte Posen voraus und schätzt nur die Karte. SLAM schätzt Pose und Karte gemeinsam.</div></div>
+</div>
+<p><a class="btn" href="../fragen.html#k2">Alle Fragen zu Kapitel 2 üben →</a></p>
+
+<div class="footer">Zusammenfassung von Foliensatz 2 (Schwaiger). Folienangaben beziehen sich auf die Nummer in der Fußzeile. Algorithmen nach Probabilistic Robotics (Thrun, Burgard, Fox) in eigener Schreibweise. Eigene Ergänzungen sind violett markiert.</div>
+</main>
+</div>
+<script src="../vendor/katex/katex.min.js"></script>
+<script src="../vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/viz/k2.js"></script>
+</body>
+</html>

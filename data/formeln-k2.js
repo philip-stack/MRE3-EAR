@@ -1,2 +1,23 @@
-/* Platzhalter, Kapitel 2 folgt. */
+/* Formelblatt Kapitel 2. tex ist Display-LaTeX ohne Begrenzer. */
 window.FORMELN = window.FORMELN || [];
+window.FORMELN.push({
+  k: 2, titel: "Grundlagen Mapping",
+  items: [
+    { name: "Motion Model", folie: "F4", tex: String.raw`p(x_t \mid u_t, x_{t-1})`, sym: "u_t = (v_t, ω_t) Control, x_t = (x, y, θ) State" },
+    { name: "Linearisierte Kinematik Differentialantrieb", folie: "F4", tex: String.raw`x_t = x_{t-1} + v\cos(\theta_{t-1})\,\Delta t, \quad y_t = y_{t-1} + v\sin(\theta_{t-1})\,\Delta t, \quad \theta_t = \theta_{t-1} + \omega\,\Delta t`, sym: "v lineare, ω angulare Geschwindigkeit, Δt Zeitschritt" },
+    { name: "Mapping als A-Posteriori-Verteilung", folie: "F7 ★, F19 ★", tex: String.raw`p(m \mid z_{1:t}, x_{1:t})`, sym: "m Karte, z_{1:t} Messungen, x_{1:t} bekannte Posen" },
+    { name: "Punktrate VLP-16", folie: "F11", tex: String.raw`20\,\text{Hz}\cdot 16\ \text{Ebenen}\cdot \frac{360^\circ}{0{,}4^\circ} = 288\,000\ \text{Punkte/s}`, sym: "Drehrate · Ebenen · Punkte je Umdrehung und Ebene", quirk: "F11 nennt »keine Echtzeitoperation nach ∼20 Sekunden«. Das sind rund 5,8 Mio. Punkte ohne Downsampling." },
+    { name: "Octree-Ebene (eigene Ergänzung)", folie: "F14 ★", tex: String.raw`a_d = \frac{L}{2^d}, \qquad N_d = 8^d \ \ (\text{Quadtree } 4^d)`, sym: "L Kante des Wurzelvoxels, d Ebene, a_d Voxelkante, N_d Voxel bei voller Unterteilung" },
+    { name: "ESDF (eigene Formalisierung)", folie: "F15 ★", tex: String.raw`\text{esdf}(x) = \pm \min_{o \in \mathcal O} \lVert x - o \rVert`, sym: "Abstand zum nächsten Hindernis 𝒪, positiv im freien Raum, negativ im Hindernis" },
+    { name: "TSDF normiert (eigene Ergänzung)", folie: "F15 ★", tex: String.raw`\text{tsdf}(x) = \operatorname{clamp}\left(\frac{d(x)}{\tau}, -1, 1\right)`, sym: "d vorzeichenbehafteter Abstand zur Oberfläche, τ Trunkierung. Legende von F15 zeigt Werte −1, 0, 1" },
+    { name: "Log-Odds einer Zelle", folie: "F22", tex: String.raw`l_{t,i} = \log\frac{p(m_i \mid z_{1:t}, x_{1:t})}{1 - p(m_i \mid z_{1:t}, x_{1:t})}`, sym: "m_i Zelle i, log ist der natürliche Logarithmus (np.log)" },
+    { name: "Inverses Sensormodell in Log-Odds", folie: "F22", tex: String.raw`\text{inverse\_sensor\_model}(m_i, x_t, z_t) = \log\frac{p(m_i \mid z_t, x_t)}{1 - p(m_i \mid z_t, x_t)}`, sym: "Belegung von m_i aus nur einer Messung" },
+    { name: "Prior in Log-Odds", folie: "F22", tex: String.raw`l_0 = \log\frac{p(m_i = 1)}{p(m_i = 0)} = \log\frac{p(m_i)}{1 - p(m_i)}`, sym: "bei p(m_i) = 0,5 ist l_0 = 0" },
+    { name: "Occupancy Grid Update", folie: "F21", tex: String.raw`l_{t,i} = \begin{cases} l_{t-1,i} + \text{inverse\_sensor\_model}(m_i, x_t, z_t) - l_0 & m_i \text{ im Wahrnehmungsbereich von } z_t \\ l_{t-1,i} & \text{sonst} \end{cases}`, sym: "Binärer Bayes Filter je Zelle, Posen bekannt", quirk: "F19 bis F25 stehen unter »SLAM Lösungsansätze«. Occupancy Grid Mapping ist aber Mapping mit bekannten Posen, kein SLAM." },
+    { name: "prob2log und log2prob", folie: "F25", tex: String.raw`l = \ln\frac{p}{1-p}, \qquad p = 1 - \frac{1}{1 + e^{l}}`, sym: "prob2log(0,75) ≈ 1,099, prob2log(0,45) ≈ −0,201, prob2log(0,5) = 0", quirk: "F25 nutzt p_free = 0,45, also l_free ≈ −0,2. Freie Zellen werden damit nur langsam frei." },
+    { name: "Update in Code", folie: "F25", tex: String.raw`\text{gridmap}[i_p, j_p] \mathrel{+}= \text{prob2log}(0{,}75) - \text{prob2log}(0{,}5)`, sym: "Zelle belegt, prob2log(0,5) = l_0 = 0" },
+    { name: "Update über Odds (eigene Ergänzung)", tex: String.raw`\frac{p_t}{1-p_t} = \frac{p_{t-1}}{1-p_{t-1}}\cdot\frac{p_{meas}}{1-p_{meas}}\cdot\frac{1-p_0}{p_0}`, sym: "Addition in Log-Odds ist Multiplikation der Odds. Bei p_0 = 0,5 entfällt der letzte Faktor" },
+    { name: "Inverse Range Sensor Model", folie: "F23", tex: String.raw`r = \sqrt{(x_i - x)^2 + (y_i - y)^2}, \quad \phi = \operatorname{atan2}(y_i - y, x_i - x) - \theta, \quad k = \operatorname{argmin}_j |\phi - \theta_{j,sens}|`, sym: "x_i, y_i Schwerpunkt der Zelle, (x, y, θ) Roboterpose, θ_{j,sens} Strahlwinkel", quirk: "Folientitel »Inverse Measurement Model«. Bei Thrun heißt der Algorithmus inverse_range_sensor_model." },
+    { name: "Fälle des Inverse Range Sensor Models", folie: "F23–F24 ★", tex: String.raw`\begin{cases} l_0 & r > \min(z_{max}, z_t^k + \alpha/2) \ \lor\ |\phi - \theta_{k,sens}| > \beta/2 \\ l_{occ} & z_t^k < z_{max} \ \land\ |r - z_t^k| < \alpha/2 \\ l_{free} & r \le z_t^k \end{cases}`, sym: "α Dicke der Hindernisse, β Öffnungswinkel eines Strahls, Prüfung in dieser Reihenfolge", quirk: "F24 schreibt l_occ > l_0, z. B. ≈1 und l_free < l_0, z. B. ≈0. Das sind Wahrscheinlichkeiten. In Log-Odds gilt bei p_0 = 0,5 l_0 = 0, l_occ > 0, l_free < 0." }
+  ]
+});

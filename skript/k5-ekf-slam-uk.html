@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K5 EKF-SLAM UK · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-page="skript" data-root="../" data-kapitel="5">
+<div class="page">
+<aside class="toc"></aside>
+<main>
+
+<div class="kicker">Kapitel 5 · Foliensatz 5</div>
+<h1>EKF-SLAM mit unbekannten Korrespondenzen</h1>
+<p class="lead">In Kapitel 3 war bekannt, welche Messung zu welcher Landmarke gehört. In der Praxis ist das selten so. Dieses Kapitel zeigt, wie der EKF-SLAM die Zuordnung selbst schätzt. Grundlage ist die Mahalanobis-Distanz. Darauf bauen Nearest Neighbor, Maximum Likelihood, Batch-Zuordnung und schließlich Verfahren mit mehreren Hypothesen wie MHDA und MHT auf.</p>
+
+<h2 id="wiederholung">Zusammenfassung der dritten Einheit <span class="folie">F3–F5</span></h2>
+<p>Bayes Filter, Kalman Filter, EKF und EKF-SLAM mit bekannten Korrespondenzen sind in <a href="k3-ekf-slam-bk.html">Kapitel 3</a> ausführlich erklärt. Hier nur die Kernaussagen der Wiederholungsfolien.</p>
+<ul>
+  <li><strong>F4</strong> Ziel von Probabilistic Robotics ist die Schätzung des Roboterzustands aus Messungen der Umwelt. Der Bayes Filter wechselt zwischen Schätzung und Korrektur. Der Kalman Filter implementiert ihn, scheitert aber an Linearisierung und Gauß'schem Fehler, weil Motion Models nicht linear sind. Die Lösung ist der Extended Kalman Filter. Die Abbildung zeigt wieder die bananenförmige A-Posteriori-Verteilung nach einer Trajektorie.</li>
+  <li><strong>F5</strong> EKF-SLAM wechselt ebenfalls zwischen Schätzung und Korrektur. Die Kovarianz wird mit im Arbeitspunkt linearisierten Motion und Measurement Models aktualisiert. Bei bekannten Korrespondenzen wird die Zuordnung zwischen Messungen derselben Landmarke als gegeben angenommen.</li>
+</ul>
+<table>
+  <thead><tr><th>Vorteil EKF-SLAM BK</th><th>Nachteile EKF-SLAM BK</th></tr></thead>
+  <tbody>
+    <tr><td>Geringer Implementierungsaufwand und geringe Rechenkomplexität</td><td>Annahme bekannter Korrespondenzen ist unrealistisch</td></tr>
+    <tr><td></td><td>Die Korrespondenz wird extern hergestellt, z. B. durch die ID eines ArUco Markers</td></tr>
+    <tr><td></td><td>Daraus folgt, dass es keinen Umgang mit Fehlern in der Datenzuordnung gibt</td></tr>
+  </tbody>
+</table>
+
+<h2 id="uk">EKF-SLAM mit unbekannten Korrespondenzen <span class="folie">F6–F12</span></h2>
+<h3 id="uk-problem">Problem und Lösungsansätze <span class="folie">F7</span><span class="pruef">★ Prüfung</span></h3>
+<p>Beim EKF-SLAM BK ist die Landmarkenzuordnung gegeben. Sie erfolgt über eine Signatur, zum Beispiel eindeutig identifizierbare Marker, und lautet $j = c_t^i$. In vielen Anwendungen ist die Landmarke oder ihre Signatur aber unbekannt. Eine falsche Datenzuordnung pflanzt sich als Fehler fort, und der EKF-SLAM BK hat keinen Umgang damit.</p>
+<div class="box merk">
+  <div class="box-title">Lösungsansätze bei unbekannten Korrespondenzen <span class="anzahl">4</span> <span class="folie">F7</span></div>
+  <ol>
+    <li>Schätzung der Datenzuordnung im SLAM selbst</li>
+    <li>Zuordnung einzelner Messungen oder mehrerer Messungen gleichzeitig</li>
+    <li>Mehrere Hypothesen, also für jede Beobachtung mehrere Zuordnungshypothesen beibehalten</li>
+    <li>Gemeinsame Schätzung von Roboterposition und Merkmalen</li>
+  </ol>
+</div>
+
+<h3 id="tracking">Tracking <span class="folie">F8</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Tracking</div>
+  <p>In Computer Vision bedeutet Tracking die Verfolgung von Objekten über mehrere Aufnahmen. Die Abbildung auf F8 zeigt YOLOv5-Objekttracking von Personen in einem Video.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Was Tracking schwierig macht <span class="anzahl">2</span> <span class="folie">F8</span></div>
+  <ol>
+    <li>Clutter, also verrauschte Beobachtungen</li>
+    <li>Fehlende Beobachtungen, weil das Objekt nicht sichtbar ist</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Tracking in SLAM <span class="anzahl">3</span> <span class="folie">F8</span></div>
+  <ol>
+    <li>Objekte sind die Landmarken.</li>
+    <li>Landmarken müssen für die Datenzuordnung wiedererkannt werden.</li>
+    <li>Es gibt viele fehlende Beobachtungen.</li>
+  </ol>
+</div>
+
+<h3 id="thrun">Algorithmus nach Thrun <span class="folie">F9</span></h3>
+<p>Das Vorgehen nach Thrun übernimmt die Schätzung (Prediction) unverändert vom EKF mit bekannten Korrespondenzen. Nur die Abfrage der Landmarkensignatur $j = c_t^i$ fällt weg und wird durch eine Datenassoziation ersetzt. Korrigiert wird anhand der wahrscheinlichsten Datenassoziation.</p>
+<p>Die Abbildung auf F9 ist der Algorithmus <em>EKF SLAM with Unknown Correspondences</em> aus Probabilistic Robotics. Zeilen 1 bis 6 sind der Prediction Step wie in Kapitel 3. Im Measurement Step passiert je Messung $z_t^i$ Folgendes.</p>
+<ol>
+  <li>Die Messung wird vorsorglich als neue Landmarke $N_t + 1$ initialisiert.</li>
+  <li>Für jede Landmarke $k = 1 \dots N_t + 1$ werden $\delta_k$, $q_k$, $\hat z_t^k$, $F_{x,k}$ und $H_t^k$ wie in Kapitel 3 berechnet.</li>
+  <li>Dazu kommen die Innovationskovarianz und die Mahalanobis-Distanz $$\Psi_k = H_t^k\bar\Sigma_t H_t^{kT} + Q_t, \qquad \pi_k = (z_t^i - \hat z_t^k)^T\Psi_k^{-1}(z_t^i - \hat z_t^k)$$</li>
+  <li>Für die neue Landmarke gilt $\pi_{N_t+1} = \alpha$. Gewählt wird $j(i) = \arg\min_k \pi_k$, und $N_t = \max(N_t, j(i))$ zählt eine neue Landmarke mit.</li>
+  <li>Danach folgt das übliche Update mit Kalman-Gain und Landmarke $j(i)$.</li>
+</ol>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Neue Landmarken und der Schwellwert $\alpha$</div>
+  <p>Die Folien F10 bis F12 zeigen nur die Auswahl unter bekannten Landmarken. In Thruns Algorithmus auf F9 ist auch »neue Landmarke« eine Kandidatin. Ihre Distanz ist fest der Schwellwert $\alpha$. Liegt jede bekannte Landmarke weiter als $\alpha$ entfernt, entsteht eine neue Landmarke. Thrun nennt die Wahl über die kleinste Mahalanobis-Distanz Maximum Likelihood. Der Normierungsfaktor mit $|\Psi_k|$ wird dabei weggelassen.</p>
+</div>
+
+<h3 id="uk-schaetzung">Schätzung <span class="folie">F10</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Prediction Step</div>
+  $$\bar\mu_t = g(\bar\mu_{t-1}, u_t), \qquad \Sigma_t = G_t\,\Sigma_{t-1}\,G_t^T + F_x^T R_t F_x$$
+  <ul class="symbole">
+    <li>$\bar\mu_t$ geschätzter neuer Zustand, $g(\cdot)$ Motion Model, $u_t$ Control Signal</li>
+    <li>$G_t$ Jakobimatrix von $g$, $\Sigma_{t-1}$ Kovarianz des vorherigen Zustands</li>
+    <li>$R_t$ Prediction-Kovarianz, $F_x$ wählt die Roboterpose aus dem State (Kapitel 3)</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Notation auf F10</div>
+  <p>Die Folie schreibt $g(\bar\mu_{t-1}, u_t)$ und links $\Sigma_t$ ohne Strich. In Kapitel 3 und bei Thrun lautet die Prediction $\bar\mu_t = g(u_t, \mu_{t-1})$ und $\bar\Sigma_t = G_t\Sigma_{t-1}G_t^T + F_x^T R_t F_x$. Der Strich gehört also auf das Ergebnis $\bar\Sigma_t$, nicht auf $\mu_{t-1}$. Die Reihenfolge der Argumente von $g$ ist nur Schreibweise.</p>
+</div>
+<p>Die Illustration auf F10 zeigt das Datenzuordnungsproblem. Der Roboter misst drei Landmarken. Die gemessenen Positionen $O_1, O_2, O_3$ liegen neben den wahren Positionen $L_1, L_2, L_3$. Gestrichelte Pfeile mit Fragezeichen zeigen, dass jede Messung zu mehreren Landmarken passen könnte.</p>
+
+<h3 id="uk-hypothesen">Hypothesen, Korrektur und Bewertung <span class="folie">F11</span><span class="pruef">★ Prüfung</span></h3>
+<p>Jede mögliche Zuordnung ist eine Hypothese. Für jede wird bewertet, wie gut die Messung zur Vorhersage passt. Die beste Hypothese $H^*$ wird für die Korrektur verwendet.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Algorithmus 3 (F11)</div>
+  $$\text{Hypothesen} = \{H_1, H_2, \dots, H_n\}$$
+  $$K_t^* = \Sigma_t H_{t,H^*}^T\,(H_{t,H^*}\,\Sigma_t\,H_{t,H^*}^T + Q_t)^{-1}$$
+  $$\text{Score}_i = P(z_t \mid h(\bar\mu_t, m_i)), \qquad H^* = \arg\max_i \text{Score}_i$$
+  <ul class="symbole">
+    <li>$H_i$ Hypothese $i$, also eine mögliche Zuordnung der Messungen zu Landmarken</li>
+    <li>$H_{t,H^*}$ Jakobimatrix des Measurement Models für die gewählte Hypothese $H^*$</li>
+    <li>$h(\bar\mu_t, m_i)$ erwartete Messung unter Hypothese $i$, $Q_t$ Messrauschen</li>
+    <li>$\text{Score}_i$ Wahrscheinlichkeit der Messung unter Hypothese $i$</li>
+  </ul>
+</div>
+<div class="box merk">
+  <div class="box-title">Bausteine von Algorithmus 3 <span class="anzahl">4</span> <span class="folie">F11</span></div>
+  <ol>
+    <li>Set an Hypothesen $\{H_1, \dots, H_n\}$ bilden</li>
+    <li>Korrektur der Schätzung mit dem Kalman-Gain $K_t^*$ der gewählten Hypothese</li>
+    <li>Bewertung der Hypothesen mit $\text{Score}_i = P(z_t \mid h(\bar\mu_t, m_i))$</li>
+    <li>Datenassoziation $H^* = \arg\max_i \text{Score}_i$</li>
+  </ol>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Reihenfolge und Strich auf F11</div>
+  <p>Die Folie nennt die Korrektur vor der Bewertung. Rechnen kann man $K_t^*$ aber erst, wenn $H^*$ gewählt ist. Die Reihenfolge im Ablauf ist Bewertung, Auswahl, dann Kalman-Gain. Außerdem steht im Kalman-Gain $\Sigma_t$. Gemeint ist die vorhergesagte Kovarianz $\bar\Sigma_t$ aus dem Prediction Step.</p>
+</div>
+
+<h3 id="uk-update">State Update <span class="folie">F12</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Update mit der gewählten Hypothese $H^*$</div>
+  $$\mu_t = \bar\mu_t + K_t\,(z_t - h(\bar\mu_t, H^*)), \qquad \Sigma_t = (I - K_t H_t)\,\bar\Sigma_t$$
+  $$\bar\mu = (x, y, \theta, m_{1,x}, \cdots, m_{n,x}), \qquad \Sigma_t = \begin{bmatrix} \Sigma_{xx} & \Sigma_{xm} \\ \Sigma_{mx} & \Sigma_{mm} \end{bmatrix}$$
+  <ul class="symbole">
+    <li>$\Sigma_{xx}$ Kovarianz der Roboterpose, $\Sigma_{mm}$ Kovarianz der Landmarken</li>
+    <li>$\Sigma_{xm} = \Sigma_{mx}^T$ Korrelation zwischen Roboter und Landmarken</li>
+  </ul>
+</div>
+<p>Mit steigender Anzahl an Beobachtungen vermindert die Korrektur die Unsicherheit der jeweiligen Landmarke. Die Illustration auf F12 zeigt den Roboter, der nach dem Update mit allen drei zugeordneten Landmarken verbunden ist.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Zustandsvektor und Blockmatrix auf F12</div>
+  <p>Der Zustandsvektor auf F12 listet nur $m_{1,x}, \cdots, m_{n,x}$. Vollständig ist er $$(x, y, \theta, m_{1,x}, m_{1,y}, \dots, m_{n,x}, m_{n,y})$$ Mit Signatur wie in Kapitel 3 kommt noch $s_j$ je Landmarke dazu. Die Folie schreibt außerdem »$\Sigma_t\Sigma_t = \dots$«. Gemeint ist einfach $\Sigma_t$ in Blockform.</p>
+</div>
+
+<h2 id="methoden">Methoden der Datenzuordnung <span class="folie">F13</span></h2>
+<p>F13 ordnet die Verfahren in drei Gruppen. Die Quellen sind Thrun, Cooper, Kim et al. und Hähnel et al.</p>
+<div class="box merk">
+  <div class="box-title">Methoden der Datenzuordnung <span class="anzahl">5</span> <span class="folie">F13</span></div>
+  <ol>
+    <li>Nearest Neighbor (NN), individuelle Messdatenzuordnung</li>
+    <li>Maximum Likelihood Data Association (MLDA), individuelle Messdatenzuordnung</li>
+    <li>Sequential Compatibility Nearest Neighbor (SCNN), Batch-Datenzuordnung</li>
+    <li>Multiple Hypothesis Data Association (MHDA)</li>
+    <li>Multiple Hypothesis Tracking (MHT)</li>
+  </ol>
+</div>
+
+<h2 id="mahalanobis">Mahalanobis-Distanz <span class="folie">F14–F15</span><span class="pruef">★ Prüfung</span></h2>
+<div class="box formel">
+  <div class="box-title">Formel · Mahalanobis-Distanz <span class="folie">F14</span></div>
+  $$\text{Mahalanobis Distanz} = (z - h(x, m_j))^T\,S_j^{-1}\,(z - h(x, m_j))$$
+  $$S_j = H_j\,\bar\Sigma\,H_j^T + Q \quad \text{(Innovationskovarianz)}$$
+  <ul class="symbole">
+    <li>$z$ Messung, $h(x, m_j)$ erwartete Messung für Landmarke $j$</li>
+    <li>$z - h(x, m_j)$ Innovation $\nu$, gleiche Einheit wie die Messung</li>
+    <li>$H_j$ Jakobimatrix des Measurement Models für Landmarke $j$, $\bar\Sigma$ vorhergesagte State-Kovarianz</li>
+    <li>$Q$ Messrauschkovarianz, $S_j$ Kovarianz der Innovation in Messeinheiten zum Quadrat</li>
+    <li>Ergebnis ist dimensionslos</li>
+  </ul>
+</div>
+<div class="box merk">
+  <div class="box-title">Eigenschaften der Mahalanobis-Distanz <span class="anzahl">3</span> <span class="folie">F14</span></div>
+  <ol>
+    <li>Berücksichtigt Unsicherheiten (Angabe der Distanz in $\sigma$)</li>
+    <li>Optimal bei Gauß'schen Unsicherheiten</li>
+    <li>Grundlage für die Datenzuordnung</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F14 zeigt eine Landmarke mit Beobachtungen um ihren Mittelwert. Zwei Ellipsen markieren Punkte gleicher Mahalanobis-Distanz. Einige Beobachtungen tragen ihre Distanz als Zahl.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Mit oder ohne Wurzel</div>
+  <p>F14 definiert die Distanz ohne Wurzel. Das ist die <em>quadrierte</em> Mahalanobis-Distanz $d^2$. »Angabe in $\sigma$« passt aber nur zur Wurzel $d = \sqrt{d^2}$. F33 schreibt die Distanz dann tatsächlich mit Wurzel. Für die Zuordnung ist das egal, weil die Wurzel monoton ist und $\arg\min$ nicht ändert. In Rechenaufgaben immer angeben, welche Form gemeint ist. Ohne Angabe gilt die Folienform von F14.</p>
+</div>
+<p>Im eindimensionalen Fall ist $S = \sigma^2$ und $d^2 = \nu^2/\sigma^2$. Die Wurzel $d = |\nu|/\sigma$ zählt also, wie viele Standardabweichungen die Messung von der Erwartung entfernt liegt.</p>
+
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Mahalanobis-Distanz mit diagonalem $S$ (eigenes Beispiel)</div>
+  <p>Gegeben: Innovation $\nu = z - h = (2;\ 1)$, $S_j = \operatorname{diag}(4;\ 1)$, also $\sigma_1 = 2$ und $\sigma_2 = 1$.</p>
+  <ol>
+    <li>Bei diagonalem $S$ ist $S^{-1} = \operatorname{diag}(1/4;\ 1)$.</li>
+    <li>$d^2 = \frac{2^2}{4} + \frac{1^2}{1} = 1 + 1 = 2$, also $d = \sqrt2 \approx 1{,}414\,\sigma$.</li>
+    <li>Die euklidische Distanz ist $\sqrt{2^2 + 1^2} = \sqrt5 \approx 2{,}236$.</li>
+  </ol>
+  <p>In der unsicheren Richtung 1 zählt die Abweichung 2 nur wie eine Standardabweichung.</p>
+</div>
+
+<h3 id="maha-beispiel">Beispiel Euklid gegen Mahalanobis <span class="folie">F15</span></h3>
+<p>F15 zeigt korrelierte Daten, die in $x$ viel stärker streuen als in $y$. Ein Punkt rechts vom Mittelwert hat eine größere euklidische, aber eine kleinere Mahalanobis-Distanz als ein Punkt oberhalb. Entlang der großen Streuung ist eine Abweichung normal, quer dazu ist sie auffällig.</p>
+<div data-viz="k5-mahalanobis" data-title="Euklidische und Mahalanobis-Distanz">Eigenes Beispiel nach der Idee von F15. Die Punktwolke ist eine Gauß-Verteilung mit den eingestellten Standardabweichungen und der Korrelation ρ. Die Ellipsen markieren $d = 1, 2, 3$, also gleiche Mahalanobis-Distanz. Punkt A (rot) liegt oben, Punkt B (orange) rechts. Beide Punkte lassen sich ziehen. Mit den Startwerten ist B euklidisch weiter weg, aber in σ gerechnet näher. Erhöhe ρ und beobachte, wie sich die Ellipsen drehen.</div>
+
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Innovationskovarianz und volles $S$ (eigenes Beispiel)</div>
+  <p>Gegeben: $H_j = \begin{bmatrix} 1 & 1 \\ 0 & 1 \end{bmatrix}$, $\bar\Sigma = I$, $Q = I$ (alles $2\times2$ zur Vereinfachung).</p>
+  <ol>
+    <li>$H_j\bar\Sigma H_j^T = H_jH_j^T = \begin{bmatrix} 2 & 1 \\ 1 & 1 \end{bmatrix}$, also $S_j = \begin{bmatrix} 3 & 1 \\ 1 & 2 \end{bmatrix}$.</li>
+    <li>$|S_j| = 3\cdot2 - 1\cdot1 = 5$ und $S_j^{-1} = \frac15\begin{bmatrix} 2 & -1 \\ -1 & 3 \end{bmatrix}$.</li>
+    <li>Für $\nu_A = (1;\ 2)$: $S_j^{-1}\nu_A = \frac15(0;\ 5) = (0;\ 1)$ und $d_A^2 = 1\cdot0 + 2\cdot1 = 2$.</li>
+    <li>Für $\nu_B = (2;\ 1)$: $S_j^{-1}\nu_B = \frac15(3;\ 1) = (0{,}6;\ 0{,}2)$ und $d_B^2 = 2\cdot0{,}6 + 1\cdot0{,}2 = 1{,}4$.</li>
+  </ol>
+  <p>Beide Innovationen haben die euklidische Länge $\sqrt5$. Die Mahalanobis-Distanz unterscheidet sie, weil $S_j$ in Richtung 1 größer ist und korreliert. Kontrolle: Mit $S = \begin{bmatrix} 2 & 1 \\ 1 & 1 \end{bmatrix}$ und $|S| = 1$ ergeben sich $d^2 = 2$ für $(2;\ 1)$ und $d^2 = 5$ für $(1;\ 2)$.</p>
+</div>
+
+<h2 id="individuell">Individuelle Messdatenzuordnung <span class="folie">F16–F21</span></h2>
+<h3 id="indiv-def">Was ist individuelle Messdatenzuordnung? <span class="folie">F17</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Individuelle Messdatenzuordnung</div>
+  <p>Einzelne Messungen werden unabhängig voneinander Landmarken zugeordnet. Gängige Methoden sind Nearest Neighbor (NN) und Maximum Likelihood Data Association (MLDA).</p>
+</div>
+<p>Die Abbildung auf F17 zeigt einen Roboter (blauer Punkt), der drei Landmarken beobachtet. Jede Beobachtung wird einzeln der nächstgelegenen bekannten Landmarke zugeordnet.</p>
+
+<h3 id="nn">Nearest Neighbor (NN) <span class="folie">F18</span></h3>
+<p>Grundidee: Die Beobachtung wird der nächstgelegenen Landmarke im Zustandsvektor zugeordnet. »Nächstgelegen« heißt hier kleinste Mahalanobis-Distanz.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Nearest Neighbor</div>
+  $$j^* = \arg\min_j\,(z - h(x, m_j))^T S_j^{-1} (z - h(x, m_j)), \qquad S_j = H_j P H_j^T + Q$$
+  <ul class="symbole">
+    <li>$h(x, m_j)$ erwarteter Messwert für die $j$-te Landmarke</li>
+    <li>$H_j$ Jakobimatrix der Messfunktion für die $j$-te Landmarke</li>
+    <li>$Q$ Messrauschkovarianz, $P$ State-Kovarianz</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · $P$ statt $\Sigma$</div>
+  <p>F18 und F24 schreiben die State-Kovarianz als $P$, F14 als $\bar\Sigma$. Gemeint ist dieselbe Matrix. $P$ ist die übliche Schreibweise der Kalman-Filter-Literatur, $\Sigma$ die von Thrun.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · NN mit drei Landmarken (eigenes Beispiel)</div>
+  <p>Gegeben: Messung $z = (5;\ 3)$ und drei Landmarken mit $h_1 = (3;\ 3)$, $S_1 = \operatorname{diag}(4;\ 4)$, $h_2 = (5;\ 5)$, $S_2 = \operatorname{diag}(1;\ 1)$, $h_3 = (6;\ 3)$, $S_3 = \operatorname{diag}(0{,}25;\ 1)$.</p>
+  <ol>
+    <li>Innovationen $\nu_1 = (2;\ 0)$, $\nu_2 = (0;\ -2)$, $\nu_3 = (-1;\ 0)$.</li>
+    <li>$d_1^2 = \frac{4}{4} + 0 = 1$, $d_2^2 = 0 + \frac{4}{1} = 4$, $d_3^2 = \frac{1}{0{,}25} + 0 = 4$.</li>
+    <li>NN wählt $j^* = 1$.</li>
+  </ol>
+  <p>Euklidisch wäre Landmarke 3 mit Abstand 1 am nächsten. Weil Landmarke 3 sehr genau bekannt ist, ist die Abweichung 1 dort schon $2\sigma$.</p>
+</div>
+
+<h3 id="nn-vornach">NN · Vor- und Nachteile <span class="folie">F19</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Vorteile</th><th>Nachteile</th></tr></thead>
+  <tbody>
+    <tr><td>Computational Efficiency $O(N)$, geeignet für Echtzeitanwendungen</td><td>Fehlzuordnungen können zu langfristigen Fehlern führen</td></tr>
+    <tr><td>Einfache Implementierung</td><td>Nicht robust gegenüber Clutter und Fehlmessungen, ungeeignet für unstrukturierte Umgebungen mit ähnlichen oder sich wiederholenden Landmarken</td></tr>
+    <tr><td>Gut für weniger dynamische Umgebungen</td><td></td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Vorteile NN <span class="anzahl">3</span> <span class="folie">F19</span></div>
+  <ol>
+    <li>Recheneffizient $O(N)$, geeignet für Echtzeit</li>
+    <li>Einfache Implementierung</li>
+    <li>Gut für weniger dynamische Umgebungen</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Nachteile NN <span class="anzahl">2</span> <span class="folie">F19</span></div>
+  <ol>
+    <li>Fehlzuordnungen können zu langfristigen Fehlern führen</li>
+    <li>Nicht robust gegenüber Clutter und Fehlmessungen, ungeeignet bei ähnlichen oder sich wiederholenden Landmarken</li>
+  </ol>
+</div>
+
+<h3 id="mlda">Maximum Likelihood Data Association (MLDA) <span class="folie">F20</span><span class="pruef">★ Prüfung</span></h3>
+<p>Grundidee: Die Beobachtung wird der Landmarke zugeordnet, die die maximale Likelihood hat.</p>
+<div class="box formel">
+  <div class="box-title">Formel · MLDA</div>
+  $$j^* = \arg\max_j\, p(z \mid x, m_j)$$
+  $$p(z \mid x, m_j) = \frac{1}{\sqrt{(2\pi)^k\,|S_j|}}\exp\!\left(-\frac12\,(z - h(x, m_j))^T S_j^{-1} (z - h(x, m_j))\right)$$
+  <ul class="symbole">
+    <li>$k$ Dimension der Messung, z. B. $k = 2$ für Range und Bearing</li>
+    <li>$|S_j|$ Determinante der Innovationskovarianz</li>
+    <li>die Likelihood Function nimmt Gauß'sches Rauschen an</li>
+  </ul>
+  <p>MLDA und NN sind oft ähnlich. MLDA berücksichtigt die Likelihood aber explizit (mittels Mahalanobis-Distanz im Exponenten).</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Log-Likelihood und der Unterschied zu NN</div>
+  <p>Logarithmieren ändert das $\arg\max$ nicht und macht die Rechnung handlich.</p>
+  $$\ln p(z \mid x, m_j) = -\frac k2\ln(2\pi) - \frac12\ln|S_j| - \frac12\,d_j^2$$
+  <p>Hätten alle Landmarken dasselbe $|S_j|$, wäre MLDA genau NN. Der Term $-\frac12\ln|S_j|$ bestraft Landmarken mit großer Unsicherheit. Deren Ellipse ist so groß, dass fast jede Messung eine kleine Mahalanobis-Distanz hat.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · MLDA mit den Zahlen des NN-Beispiels (eigenes Beispiel)</div>
+  <p>Gegeben: $d^2 = (1;\ 4;\ 4)$, $|S_1| = 16$, $|S_2| = 1$, $|S_3| = 0{,}25$, $k = 2$. Hilfswerte $\ln(2\pi) = 1{,}838$, $\ln 16 = 2{,}772$, $\ln 0{,}25 = -1{,}386$.</p>
+  <ol>
+    <li>$\ln p_1 = -1{,}838 - \frac12\cdot 2{,}772 - \frac12\cdot 1 = -3{,}724$</li>
+    <li>$\ln p_2 = -1{,}838 - 0 - \frac12\cdot 4 = -3{,}838$</li>
+    <li>$\ln p_3 = -1{,}838 + \frac12\cdot 1{,}386 - \frac12\cdot 4 = -3{,}145$</li>
+    <li>MLDA wählt $j^* = 3$.</li>
+  </ol>
+  <p>NN wählte Landmarke 1, MLDA Landmarke 3. Kontrolle ohne Logarithmus: $p_3 = \frac{1}{2\pi\cdot0{,}5}e^{-2} \approx 0{,}043$ und $p_1 = \frac{1}{2\pi\cdot4}e^{-0{,}5} \approx 0{,}024$.</p>
+</div>
+
+<h3 id="mlda-vornach">MLDA · Vor- und Nachteile <span class="folie">F21</span></h3>
+<table>
+  <thead><tr><th>Vorteile</th><th>Nachteile</th></tr></thead>
+  <tbody>
+    <tr><td>Berücksichtigt Unsicherheit explizit (nützlich in der Forschung)</td><td>Höhere Rechenkomplexität $O(N^2)$, ungeeignet für Echtzeitanwendungen</td></tr>
+    <tr><td>Kann besser mit Messrauschen umgehen (Clutter)</td><td>Potenziell anfällig für Fehler bei nicht-Gauß'schem Rauschen</td></tr>
+  </tbody>
+</table>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Komplexitätsangaben auf F19, F21, F25 und F29</div>
+  <p>Die Folien nennen NN $O(N)$, MLDA $O(N^2)$, SCNN $O(N^2)$ und MHDA $O(m \times n\log n)$. In der Literatur kosten NN und ML für <em>eine</em> Messung beide $O(N)$ bei $N$ Landmarken. Beide berechnen je Landmarke eine Distanz bzw. Likelihood. Für $m$ Messungen sind es jeweils $O(mN)$. Den Mehraufwand von MLDA macht nur die Determinante $|S_j|$ aus. Für die Prüfung gelten die Folienwerte.</p>
+</div>
+
+<div data-viz="k5-zuordnung" data-title="Spielfeld Datenzuordnung: NN und MLDA">Eigenes Beispiel. Drei Landmarken mit ihrer erwarteten Messung (Kreuz) und der 2σ-Ellipse ihrer Innovationskovarianz $S_j$. Ziehe die Messung $z$ (grüner Punkt). Dünne graue Linien zeigen die euklidische Distanz. Rechts stehen je Landmarke $d_j^2$ und die Likelihood $p(z \mid x, m_j)$ als Balken. NN wählt die kleinste Mahalanobis-Distanz (blauer Rahmen), MLDA die größte Likelihood (roter Rahmen). Der Regler vergrößert die Unsicherheit von Landmarke 1. Dann gewinnt sie bei NN fast immer, bei MLDA aber nicht. Gating (eigene Ergänzung) verwirft Landmarken mit $d^2 > 5{,}99$, das ist die 95-%-Grenze der $\chi^2$-Verteilung mit 2 Freiheitsgraden.</div>
+
+<h2 id="batch">Batch-Datenzuordnung <span class="folie">F22–F25</span></h2>
+<h3 id="batch-def">Warum Batch-Datenzuordnung? <span class="folie">F23</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Batch-Datenzuordnung</div>
+  <p>Mehrere Messungen werden gleichzeitig betrachtet, um eine optimale Zuordnung zu finden. Das wird für Multiple Hypothesis Data Association (MHDA) benötigt. Gängige Methode ist Sequential Compatibility Nearest Neighbor (SCNN).</p>
+</div>
+<p>Die Abbildung auf F23 zeigt einen Roboter mit mehreren Beobachtungen. Er betrachtet alle Beobachtungen gleichzeitig, um die optimale Zuordnung zur Karte zu finden.</p>
+
+<h3 id="scnn">Sequential Compatibility Nearest Neighbor (SCNN) <span class="folie">F24</span><span class="pruef">★ Prüfung</span></h3>
+<p>SCNN erweitert die NN-Idee auf eine Sequenz von Beobachtungen. Für jede Sequenz von Zuordnungen wird die Konsistenz geprüft.</p>
+<div class="box formel">
+  <div class="box-title">Formel · SCNN</div>
+  $$J^* = \arg\min_J \sum_{i=1}^n (z_i - h(x, m_{j_i}))^T S_{j_i}^{-1} (z_i - h(x, m_{j_i})), \qquad S_{j_i} = H_{j_i} P H_{j_i}^T + Q$$
+  <ul class="symbole">
+    <li>$J = (j_1, \dots, j_n)$ Satz von Landmarken-Indizes, Messung $z_i$ gehört zu Landmarke $j_i$</li>
+    <li>$J^*$ der Satz, der die beste Sequenz der Zuordnungen repräsentiert</li>
+    <li>die Summe geht über alle $n$ Beobachtungen der Sequenz</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · SCNN, JCBB und eine fehlende Nebenbedingung</div>
+  <p>F24 zitiert [5] Neira und Tardós. Das Paper führt den Joint Compatibility Test und den Algorithmus Joint Compatibility Branch and Bound (JCBB) ein. SCNN ist dort nur das einfachere Vergleichsverfahren. Joint Compatibility prüft alle Zuordnungen gemeinsam mit einer gemeinsamen Innovationskovarianz, inklusive der Korrelationen zwischen den Landmarken.</p>
+  <p>So wie die Formel auf F24 dasteht, zerfällt die Summe in unabhängige Summanden. Ihr Minimum ist dann einfach NN für jede Messung einzeln. Einen Unterschied zur individuellen Zuordnung gibt es erst mit einer Nebenbedingung, zum Beispiel »jede Landmarke höchstens einmal«, oder mit gemeinsamer Kovarianz wie bei JCBB. Die Beispiele hier verwenden die Nebenbedingung.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Bester Zuordnungssatz $J^*$ (eigenes Beispiel)</div>
+  <p>Gegeben: zwei Messungen, drei Landmarken, jede Landmarke höchstens einmal. Mahalanobis-Distanzen $d^2(z_1, m_j) = (1;\ 3;\ 7)$ und $d^2(z_2, m_j) = (2;\ 6;\ 5)$.</p>
+  <ol>
+    <li>Einzeln (NN) wollen beide Messungen Landmarke 1. Das ist ein Konflikt.</li>
+    <li>Alle Sätze $(j_1, j_2)$ mit Summe: $(1, 2)$: $1 + 6 = 7$, $(1, 3)$: $1 + 5 = 6$, $(2, 1)$: $3 + 2 = 5$, $(2, 3)$: $3 + 5 = 8$, $(3, 1)$: $7 + 2 = 9$, $(3, 2)$: $7 + 6 = 13$.</li>
+    <li>$J^* = (2, 1)$ mit Summe 5.</li>
+  </ol>
+  <p>Messung 1 gibt »ihre« Landmarke 1 ab, weil die Gesamtsumme so am kleinsten ist.</p>
+</div>
+<div data-viz="k5-batch" data-title="Individuelle und Batch-Zuordnung">Eigenes Beispiel mit der Nebenbedingung, dass jede Landmarke höchstens eine Messung bekommt. Zwei Landmarken liegen nah beieinander. Ziehe die Messungen (grün). Gestrichelte Linien zeigen die individuelle NN-Zuordnung, durchgezogene den besten Satz $J^*$. Rechts stehen alle Zuordnungssätze sortiert nach der Summe der Mahalanobis-Distanzen. Wollen zwei Messungen dieselbe Landmarke, ist die NN-Zuordnung ungültig (rot) und die Batch-Lösung weicht ab.</div>
+
+<h3 id="scnn-vornach">SCNN · Vor- und Nachteile <span class="folie">F25</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Vorteile</th><th>Nachteile</th></tr></thead>
+  <tbody>
+    <tr><td>Verbesserte Zuordnungsgenauigkeit</td><td>Erhöhte Rechenkomplexität $O(N^2)$, ungeeignet für Echtzeitanwendungen</td></tr>
+    <tr><td>Robustheit gegenüber temporären Fehlmessungen</td><td>Mögliche Verzögerung in Echtzeitanwendungen</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Vorteile SCNN <span class="anzahl">2</span> <span class="folie">F25</span></div>
+  <ol>
+    <li>Verbesserte Zuordnungsgenauigkeit</li>
+    <li>Robustheit gegenüber temporären Fehlmessungen</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Nachteile SCNN <span class="anzahl">2</span> <span class="folie">F25</span></div>
+  <ol>
+    <li>Erhöhte Rechenkomplexität $O(N^2)$, ungeeignet für Echtzeit</li>
+    <li>Mögliche Verzögerung in Echtzeitanwendungen</li>
+  </ol>
+</div>
+
+<h2 id="mhda">Multiple Hypothesis Data Association (MHDA) <span class="folie">F26–F29</span></h2>
+<h3 id="mhda-idee">Grundidee <span class="folie">F27</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Grundidee MHDA <span class="anzahl">4</span> <span class="folie">F27</span></div>
+  <ol>
+    <li>Bewältigung von Messrauschen und Clutter in der Datenzuordnung über die Zeit</li>
+    <li>Beibehaltung mehrerer Zuordnungshypothesen $H$ bzw. Roboterposen</li>
+    <li>Aktualisierung und Bewertung der Hypothesen im EKF-SLAM, mit der Annahme, dass sich die richtige Hypothese in Zukunft zeigt</li>
+    <li>Besonders nützlich in komplexen oder dynamischen Umgebungen</li>
+  </ol>
+</div>
+
+<h3 id="mhda-erstellung">Hypothesenerstellung in EKF-SLAM <span class="folie">F28</span></h3>
+<p>Gegeben sind die Beobachtungen $z_t$ und die vorherigen Hypothesen $H_{t-1}$. Ziel sind neue Hypothesen $H_t$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Hypothesenerstellung</div>
+  $$H_t = \text{GenerateHypotheses}(z_t, H_{t-1})$$
+  <p>Die Hypothesen entstehen durch Kombination von $z_t$ und $H_{t-1}$, typischerweise mit einem Zuordnungsverfahren wie Murty's Algorithmus.</p>
+</div>
+
+<h3 id="mhda-vornach">MHDA · Vor- und Nachteile <span class="folie">F29</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Vorteile</th><th>Nachteile</th></tr></thead>
+  <tbody>
+    <tr><td>Hohe Robustheit gegenüber Unsicherheiten</td><td>Hohe Rechenkomplexität $O(m \times n\log n)$</td></tr>
+    <tr><td>Verbesserte Genauigkeit der Kartenbildung</td><td>Weniger geeignet für Echtzeitanwendungen</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Vor- und Nachteile MHDA <span class="anzahl">4</span> <span class="folie">F29</span></div>
+  <ol>
+    <li>Vorteil: hohe Robustheit gegenüber Unsicherheiten</li>
+    <li>Vorteil: verbesserte Genauigkeit der Kartenbildung</li>
+    <li>Nachteil: hohe Rechenkomplexität $O(m \times n\log n)$</li>
+    <li>Nachteil: weniger geeignet für Echtzeitanwendungen</li>
+  </ol>
+</div>
+
+<h2 id="mht">Multiple Hypothesis Tracking (MHT) <span class="folie">F30–F39</span></h2>
+<h3 id="mht-idee">MHT <span class="folie">F31</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Merkmale von MHT <span class="anzahl">4</span> <span class="folie">F31</span></div>
+  <ol>
+    <li>MHDA bildet die Grundlage für MHT in EKF-SLAM.</li>
+    <li>Meist mittels Murty's Algorithmus oder Derivaten des ungarischen Algorithmus</li>
+    <li>Verwaltung einer Baumstruktur für Hypothesen</li>
+    <li>Verbesserte Robustheit und Genauigkeit in hochdynamischen Umgebungen</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Mathematische Repräsentation</div>
+  $$\text{Hypothesenbaum} = \{H_1, H_2, \dots, H_n\}, \qquad \text{Bewertung}(H_i) = f(H_i)$$
+</div>
+<p>Die Abbildung auf F31 zeigt einen MHT-Baum über die Zeitschritte $T_0$ bis $T_4$. Die Wurzel $S_0$ hat das Kind $H_{1,1}$. Ab dort verzweigt jeder Knoten in zwei, bis $T_4$ mit acht Blättern $H_{4,1}$ bis $H_{4,8}$. Der Teilbaum unter $H_{2,1}$ ist verworfen (rot gestrichelt). Der blaue Pfad $S_0 \to H_{1,1} \to H_{2,2} \to H_{3,3} \to H_{4,5}$ ist die wahrscheinlichste Hypothese.</p>
+<div data-viz="k5-mht" data-title="MHT-Baum mit Bewertung und Pruning" data-badge="Schrittweise">Eigenes Beispiel nach F31. »Nächster Zeitschritt« lässt jede aktive Hypothese in $b$ Zweige wachsen. Jeder Zweig bekommt eine Log-Likelihood, der Score ist die Summe entlang des Pfads. Danach bleiben nur die $K$ besten Blätter. Verworfene sind rot gestrichelt, der Pfad zur besten Hypothese ist blau. Mit kleinem $K$ bleibt der Baum schmal. Im Readout steht, wie viele Blätter es ohne Pruning wären.</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Wachstum des Hypothesenbaums (eigenes Beispiel)</div>
+  <p>Gegeben: jede Hypothese verzweigt pro Zeitschritt in $b = 2$ neue, wie auf F31.</p>
+  <ol>
+    <li>Ohne Pruning gibt es nach $T$ Schritten $b^T$ Blätter. Auf F31 sind von $T_1$ bis $T_4$ drei Verzweigungen, also $2^3 = 8$ Blätter.</li>
+    <li>Nach 10 Schritten wären es $2^{10} = 1024$, bei $b = 6$ (drei Messungen auf drei Landmarken, $3! = 6$) schon $6^{10} \approx 6 \cdot 10^7$.</li>
+    <li>Mit Pruning auf die $K = 3$ besten bewertet man pro Schritt nur $K\cdot b = 6$ Kandidaten und verwirft $6 - 3 = 3$.</li>
+  </ol>
+</div>
+
+<h3 id="murty">Murty's Algorithmus <span class="folie">F32</span></h3>
+<p>Murty's Algorithmus ermittelt effizient die $k$ besten Lösungen eines Zuordnungsproblems. Er erweitert den ungarischen Algorithmus (Hungarian Method von Kuhn), der nur die eine beste Lösung findet.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Murty</div>
+  $$H_t = \text{Murty}(C(H_{t-1}, z_t)), \qquad C_{ij} = \text{Kosten}(H_{t-1,i}, z_{t,j})$$
+</div>
+<div class="box merk">
+  <div class="box-title">Anwendung von Murty in MHDA und MHT <span class="anzahl">2</span> <span class="folie">F32</span></div>
+  <ol>
+    <li>Generierung eines initialen Hypothesensatzes</li>
+    <li>Die Kostenmatrix wird aus der Likelihood der Messungen abgeleitet.</li>
+  </ol>
+</div>
+
+<h3 id="kostenmatrix">Kostenmatrix in Murty's Algorithmus <span class="folie">F33</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Kostenmatrix</div>
+  $$C_{ij} = \text{dist}(z_{t,j},\ h(x^-_{t-1,i}, m_{t-1,i})), \qquad \text{dist}(z, h) = \sqrt{(z - h)^T S^{-1} (z - h)}$$
+  <ul class="symbole">
+    <li>$z_{t,j}$ $j$-te Beobachtung zur Zeit $t$</li>
+    <li>$h(x^-_{t-1,i}, m_{t-1,i})$ vorhergesagte Beobachtung für Hypothese $H_{t-1,i}$</li>
+    <li>$\text{dist}$ Mahalanobis-Distanz, hier mit Wurzel</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Hochgestelltes Minus und Indizes auf F33</div>
+  <p>Das $x^-_{t-1,i}$ ist kein Tippfehler. Das hochgestellte Minus kennzeichnet in der Kalman-Literatur den vorhergesagten Zustand vor der Korrektur, bei Thrun $\bar\mu$. In der Textfassung der Folie sieht es wie $x_{t--1}$ aus. Unschön ist der Index $i$ an $m_{t-1,i}$. Er steht hier für die Hypothese, während $m_i$ sonst eine Landmarke bezeichnet. Zur Wurzel siehe den Hinweis bei F14.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Die k besten Zuordnungen einer $3\times3$-Matrix (eigenes Beispiel)</div>
+  <p>Gegeben: $C = \begin{bmatrix} 2 & 5 & 7 \\ 4 & 1 & 6 \\ 3 & 8 & 4 \end{bmatrix}$, Zeilen $i$ und Spalten $j$, jede Zeile bekommt genau eine Spalte.</p>
+  <ol>
+    <li>Bei drei Zeilen gibt es $3! = 6$ Zuordnungen. Notiert wird die Spalte für Zeile 1, 2, 3.</li>
+    <li>$(1,2,3)$: $2 + 1 + 4 = 7$, $(3,2,1)$: $7 + 1 + 3 = 11$, $(2,1,3)$: $5 + 4 + 4 = 13$, $(2,3,1)$: $5 + 6 + 3 = 14$, $(1,3,2)$: $2 + 6 + 8 = 16$, $(3,1,2)$: $7 + 4 + 8 = 19$.</li>
+    <li>Die drei besten Hypothesen haben die Kosten 7, 11 und 13.</li>
+  </ol>
+  <p>Murty liefert genau diese Reihenfolge, zählt aber nicht alle $n!$ Zuordnungen auf. Er findet die beste mit der ungarischen Methode, zerlegt den restlichen Lösungsraum in Teilprobleme mit verbotenen und erzwungenen Paaren und löst diese wieder.</p>
+</div>
+<div data-viz="k5-murty" data-title="Kostenmatrix und k beste Zuordnungen">Ändere die Einträge der $3\times3$-Kostenmatrix. Gezeigt werden alle $3! = 6$ Zuordnungen, sortiert nach Gesamtkosten. Die $k$ besten (Regler) sind hervorgehoben, und in der Mini-Matrix sind die gewählten Zellen markiert. Das ist eine vollständige Aufzählung, also nicht Murtys Partitionierung. Das Ergebnis ist aber dasselbe, Murty spart sich nur bei großen Matrizen die $n!$ Kandidaten.</div>
+
+<h3 id="hypothesen-algo">Algorithmus zur Hypothesenerstellung <span class="folie">F34</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box formel">
+  <div class="box-title">Algorithmus · Murty's Algorithmus laut F34</div>
+  $$\begin{aligned}
+  &\textbf{Require: } \text{vorherige Hypothesen } H_{t-1}, \text{ neue Beobachtungen } z_t \\
+  &\textbf{Ensure: } \text{neue Hypothesen } H_t \\
+  &1{:}\ \ \text{Initialisiere } Q \text{ als Prioritätswarteschlange} \\
+  &2{:}\ \ \textbf{for } \text{jede } H_{t-1,i} \in H_{t-1} \textbf{ do} \\
+  &3{:}\ \ \quad \textbf{for } \text{jede } z_{t,j} \in z_t \textbf{ do} \\
+  &4{:}\ \ \quad\quad \text{Generiere neue Hypothese } H_\text{neu} \\
+  &5{:}\ \ \quad\quad \text{Berechne Score}(H_\text{neu}) \\
+  &6{:}\ \ \quad\quad \text{Füge } H_\text{neu} \text{ zu } Q \text{ basierend auf Score hinzu} \\
+  &7{:}\ \ H_t = \text{Best-}K \text{ Hypothesen aus } Q
+  \end{aligned}$$
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Das ist nicht Murtys eigentliches Verfahren</div>
+  <p>F34 kombiniert jede alte Hypothese mit jeder Beobachtung, bewertet alle Kandidaten und behält die $K$ besten aus der Prioritätswarteschlange. Das ist Aufzählen plus Best-$K$-Auswahl. Murty (1968) arbeitet anders. Er löst das Zuordnungsproblem optimal und teilt den Lösungsraum dann in Teilprobleme auf, um die nächstbesten Lösungen in Reihenfolge zu finden. Das $Q$ ist hier außerdem die Warteschlange und nicht das Messrauschen.</p>
+</div>
+
+<h3 id="mht-score">Mathematische Darstellung <span class="folie">F35</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Score eines Hypothesenbaums</div>
+  $$\text{Hypothesis Tree} = \{H_1, H_2, \dots, H_n\}, \qquad \text{Score}(H_i) = \sum_{j=1}^N \log p(z_{1:H_j} \mid x_{1:H_j}, m_{t_{ij}})$$
+  <ul class="symbole">
+    <li>$H_i$ der $i$-te Hypothesenbaum</li>
+    <li>$m$ aktuelle Schätzung der Landmarkenposition im Roboterstate</li>
+    <li>der Score beurteilt die Güte der Hypothesenbäume über die Zeit</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Indizes auf F35</div>
+  <p>Die Indizes passen nicht zusammen. Summiert wird über $j$, im Argument steht aber $z_{1:H_j}$ mit $H_j$ statt $H_i$, und $m_{t_{ij}}$ ist nirgends erklärt. Gemeint ist die Summe der Log-Likelihoods aller Beobachtungen seit Beginn, gegeben Roboterpfad und Karte unter Hypothese $H_i$. F36 schreibt dasselbe für einen Zeitschritt sauberer.</p>
+</div>
+
+<h3 id="bewertung">Bewertungsmechanismus <span class="folie">F36</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Bewertungsfunktion</div>
+  $$\text{Score}(H_i) = \sum_{j=1}^N \log p(z_{t,j} \mid x_t, m_{H_i})$$
+  <ul class="symbole">
+    <li>$z_{t,j}$ $j$-te Beobachtung zur Zeit $t$, $N$ Anzahl Beobachtungen</li>
+    <li>$x_t$ Roboterzustand zur Zeit $t$</li>
+    <li>$m_{H_i}$ Kartenstatus basierend auf Hypothese $H_i$ (Folie: $T_i$)</li>
+  </ul>
+</div>
+<p>Die Bewertungsfunktion fasst die Log-Wahrscheinlichkeiten aller Beobachtungen zusammen, gegeben Roboterzustand und Kartenzustand unter einer bestimmten Hypothese. Sie nutzt das Messmodell $p(z_t \mid x_t, m)$, das im EKF-SLAM definiert ist. Bei Gauß'schem Rauschen ist das die Dichte von F20.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · $T_i$ statt $H_i$</div>
+  <p>F36 erklärt $m_{H_i}$ als »Kartenstatus basierend auf Hypothese $T_i$«. $T_i$ stammt aus dem Flussdiagramm auf F37, das die Bäume $T_i$ (Tree) nennt. Gemeint ist Hypothese $H_i$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Score zweier Hypothesen (eigenes Beispiel)</div>
+  <p>Gegeben: drei Beobachtungen, unter $H_1$ mit Likelihoods $(0{,}5;\ 0{,}25;\ 0{,}5)$, unter $H_2$ mit $(0{,}5;\ 0{,}5;\ 0{,}125)$. Hilfswerte $\ln 0{,}5 = -0{,}693$, $\ln 0{,}25 = -1{,}386$, $\ln 0{,}125 = -2{,}079$.</p>
+  <ol>
+    <li>$\text{Score}(H_1) = -0{,}693 - 1{,}386 - 0{,}693 = -2{,}772$</li>
+    <li>$\text{Score}(H_2) = -0{,}693 - 0{,}693 - 2{,}079 = -3{,}465$</li>
+    <li>$H^* = H_1$, weil der Score größer (weniger negativ) ist.</li>
+  </ol>
+  <p>Kontrolle über das Produkt: $0{,}5\cdot0{,}25\cdot0{,}5 = 1/16$ gegen $0{,}5\cdot0{,}5\cdot0{,}125 = 1/32$. Summen von Logarithmen vermeiden Unterlauf bei vielen kleinen Faktoren.</p>
+</div>
+
+<h3 id="mht-ekf">MHT in EKF-SLAM <span class="folie">F37</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box formel">
+  <div class="box-title">Algorithmus · MHT in EKF-SLAM</div>
+  $$\begin{aligned}
+  &\text{Initialize Hypothesis Trees} \\
+  &\textbf{for } \text{each } t \textbf{ do} \\
+  &\quad \text{EKF Prediction} \\
+  &\quad \text{Observe } z_t \\
+  &\quad \text{Generate New Branches in Trees} \\
+  &\quad \textbf{for } \text{each } H_i \in \text{Hypothesis Trees} \textbf{ do} \\
+  &\quad\quad \text{Update } H_i(z_t), \ \text{Compute Score}(H_i) \\
+  &\quad H^* = \arg\max_{H_i} \text{Score}(H_i) \\
+  &\quad \text{EKF Update based on } H^* \\
+  &\quad \text{Prune and Merge Hypothesis Trees}
+  \end{aligned}$$
+</div>
+<div class="box merk">
+  <div class="box-title">Schritte von MHT in EKF-SLAM je Zeitschritt <span class="anzahl">7</span> <span class="folie">F37</span></div>
+  <ol>
+    <li>EKF Prediction</li>
+    <li>Beobachtungen $z_t$ aufnehmen</li>
+    <li>Neue Zweige in den Hypothesenbäumen erzeugen</li>
+    <li>Jede Hypothese $H_i$ mit $z_t$ aktualisieren und ihren Score berechnen</li>
+    <li>Beste Hypothese $H^* = \arg\max \text{Score}(H_i)$ wählen</li>
+    <li>EKF Update auf Basis von $H^*$</li>
+    <li>Hypothesenbäume beschneiden (Prune) und zusammenführen (Merge)</li>
+  </ol>
+</div>
+<p>Das Flussdiagramm auf F37 zeigt denselben Ablauf. Nach der EKF Prediction und dem Empfang von $z_t$ fragt eine Raute, ob die Datenassoziation bekannt ist. Bei »Known« folgt die Single Hypothesis Association. Bei »Unknown« werden Bäume initialisiert, Zweige erzeugt, jeder Baum $T_i$ aktualisiert und bewertet und $T^* = \arg\max$ gewählt. Danach folgt Prune and Merge. Pruning entfernt Bäume mit niedrigem Score, Merging führt ähnliche Bäume zusammen. Die Scores werden neu berechnet, dann folgt der EKF Update Step, und Karte und Pose sind aktualisiert.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Reihenfolge von Pruning und Update</div>
+  <p>Im Pseudocode kommt Prune and Merge nach dem EKF Update, im Flussdiagramm davor. Beides ist möglich. Wichtig ist, dass Pruning den Baum klein hält und Merging doppelte Hypothesen zusammenfasst.</p>
+</div>
+
+<h3 id="mht-update">EKF-Update je Hypothese <span class="folie">F38</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · EKF-Update für Hypothese $H_i$</div>
+  $$K_{H_i} = \bar\Sigma_{H_i} H(z_t)^T\,(H(z_t)\,\bar\Sigma_{H_i}\,H(z_t)^T + R)^{-1}$$
+  $$x_{H_i} = \bar x_{H_i} + K_{H_i}\,(z_t - h(\bar x_{H_i})), \qquad \Sigma_{H_i} = (I - K_{H_i} H(z_t))\,\bar\Sigma_{H_i}$$
+  <ul class="symbole">
+    <li>$K_{H_i}$ Kalman-Gain für die $i$-te Hypothese</li>
+    <li>$x_{H_i}$, $\Sigma_{H_i}$ aktualisierter Zustand und Zustandskovarianzmatrix</li>
+    <li>$R$ hier das Messrauschen</li>
+  </ul>
+  <p>Jede Hypothese $H_i$ wird einzeln durch den EKF-Update-Schritt aktualisiert.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · $R$ und $Q$ vertauscht</div>
+  <p>Bisher war $R_t$ die Prediction-Kovarianz und $Q_t$ das Messrauschen (F10, F11, Kapitel 3). F38 verwendet $R$ als Messrauschen, wie es in vielen Kalman-Texten üblich ist. Inhaltlich steht an dieser Stelle dieselbe Matrix wie $Q_t$ in F11. Außerdem schreibt F38 die Jakobimatrix als $H(z_t)$. Sie hängt aber vom Zustand und der Zuordnung ab, nicht von der Messung selbst.</p>
+</div>
+
+<h3 id="mht-vornach">MHT · Vor- und Nachteile <span class="folie">F39</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Vorteile</th><th>Nachteile</th></tr></thead>
+  <tbody>
+    <tr><td>Höchste Genauigkeit in der Datenzuordnung</td><td>Extrem hohe Rechenkomplexität</td></tr>
+    <tr><td>Fähigkeit, temporäre Fehlzuordnungen zu korrigieren</td><td>Komplett ungeeignet für Echtzeitanwendungen mit begrenzten Rechenressourcen</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Vor- und Nachteile MHT <span class="anzahl">4</span> <span class="folie">F39</span></div>
+  <ol>
+    <li>Vorteil: höchste Genauigkeit in der Datenzuordnung</li>
+    <li>Vorteil: kann temporäre Fehlzuordnungen korrigieren</li>
+    <li>Nachteil: extrem hohe Rechenkomplexität</li>
+    <li>Nachteil: komplett ungeeignet für Echtzeit mit begrenzten Rechenressourcen</li>
+  </ol>
+</div>
+<p>F39 stellt zur Diskussion, wie man die Vorteile von MHT ohne den enormen Rechenaufwand nutzen kann.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Mögliche Antworten auf die Diskussionsfrage</div>
+  <ul>
+    <li>Aggressives Pruning auf wenige $K$ beste Hypothesen und Merging ähnlicher Zweige</li>
+    <li>Gating mit der Mahalanobis-Distanz, damit pro Messung nur wenige Landmarken Kandidaten sind</li>
+    <li>Mehrere Hypothesen nur bei mehrdeutigen Situationen aufmachen, sonst NN</li>
+    <li>Zuordnungen nachträglich korrigieren statt alle Zweige mitzuführen, wie Lazy Data Association von Hähnel et al. [4]</li>
+    <li>Partikelfilter-Ansätze wie FastSLAM, bei denen jedes Partikel seine eigene Zuordnung trägt</li>
+  </ul>
+</div>
+
+<h2 id="vergleich">Alle Verfahren im Vergleich <span class="folie">F17–F39</span></h2>
+<table>
+  <thead><tr><th>Verfahren</th><th>Idee und Kriterium</th><th>Aufwand und Echtzeit (Folie)</th></tr></thead>
+  <tbody>
+    <tr><td>NN</td><td>jede Messung einzeln, $\arg\min$ Mahalanobis</td><td>$O(N)$, geeignet</td></tr>
+    <tr><td>MLDA</td><td>jede Messung einzeln, $\arg\max$ Likelihood</td><td>$O(N^2)$, ungeeignet</td></tr>
+    <tr><td>SCNN</td><td>alle Messungen gemeinsam, $\arg\min$ Summe für Satz $J^*$</td><td>$O(N^2)$, ungeeignet, Verzögerung</td></tr>
+    <tr><td>MHDA</td><td>mehrere Hypothesen über die Zeit, z. B. mit Murty</td><td>$O(m \times n\log n)$, weniger geeignet</td></tr>
+    <tr><td>MHT</td><td>Hypothesenbaum, $\arg\max$ Summe der Log-Likelihoods, Pruning und Merging</td><td>extrem hoch, komplett ungeeignet</td></tr>
+  </tbody>
+</table>
+
+<h2 id="kurzfragen">Kurzfragen</h2>
+<div class="kurzfragen">
+  <div class="kurzfrage"><div class="q">Was ersetzt beim EKF-SLAM UK die Abfrage $j = c_t^i$?</div><div class="reveal">Eine Datenassoziation, die die Zuordnung schätzt. Korrigiert wird mit der wahrscheinlichsten Zuordnung, bei Thrun über die kleinste Mahalanobis-Distanz.</div></div>
+  <div class="kurzfrage"><div class="q">Wie lautet die Mahalanobis-Distanz nach F14 und was ist $S_j$?</div><div class="reveal">$$(z - h(x, m_j))^T S_j^{-1} (z - h(x, m_j))$$ mit der Innovationskovarianz $S_j = H_j\bar\Sigma H_j^T + Q$.</div></div>
+  <div class="kurzfrage"><div class="q">Warum kann ein Punkt euklidisch weiter, aber nach Mahalanobis näher liegen?</div><div class="reveal">Weil die Mahalanobis-Distanz in Standardabweichungen misst. In Richtung großer Streuung zählt eine Abweichung wenig, quer dazu viel.</div></div>
+  <div class="kurzfrage"><div class="q">Wann wählen NN und MLDA unterschiedliche Landmarken?</div><div class="reveal">Wenn sich die Determinanten $|S_j|$ unterscheiden. MLDA enthält den Faktor $1/\sqrt{(2\pi)^k|S_j|}$ und bestraft damit sehr unsichere Landmarken.</div></div>
+  <div class="kurzfrage"><div class="q">Was unterscheidet individuelle von Batch-Zuordnung?</div><div class="reveal">Individuell wird jede Messung unabhängig zugeordnet. Batch betrachtet alle Messungen gleichzeitig und sucht den besten Zuordnungssatz $J^*$.</div></div>
+  <div class="kurzfrage"><div class="q">Was liefert Murty's Algorithmus?</div><div class="reveal">Die $k$ besten Lösungen eines Zuordnungsproblems zu einer Kostenmatrix. Er erweitert den ungarischen Algorithmus, der nur die beste findet.</div></div>
+  <div class="kurzfrage"><div class="q">Wie wird eine Hypothese im MHT bewertet?</div><div class="reveal">$$\text{Score}(H_i) = \sum_j \log p(z_{t,j} \mid x_t, m_{H_i})$$ Das ist die Summe der Log-Likelihoods aller Beobachtungen unter der Karte dieser Hypothese.</div></div>
+  <div class="kurzfrage"><div class="q">Wofür stehen Prune und Merge im MHT?</div><div class="reveal">Pruning entfernt Hypothesen bzw. Bäume mit niedrigem Score. Merging führt ähnliche Bäume zusammen. Beides begrenzt das exponentielle Wachstum.</div></div>
+</div>
+<p><a class="btn" href="../fragen.html#k5">Alle Fragen zu Kapitel 5 üben →</a></p>
+
+<div class="footer">Zusammenfassung von Foliensatz 5 (Schwaiger, Novotny). Folienangaben beziehen sich auf die Nummer in der Fußzeile. Algorithmen nach Probabilistic Robotics (Thrun, Burgard, Fox) und den Folien in eigener Schreibweise. Eigene Ergänzungen sind violett markiert.</div>
+</main>
+</div>
+<script src="../vendor/katex/katex.min.js"></script>
+<script src="../vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/viz/k5.js"></script>
+</body>
+</html>

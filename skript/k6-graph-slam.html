@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K6 Graph SLAM · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-page="skript" data-root="../" data-kapitel="6">
+<div class="page">
+<aside class="toc"></aside>
+<main>
+
+<div class="kicker">Kapitel 6 · Foliensatz 6</div>
+<h1>Einführung Graph SLAM</h1>
+<p class="lead">EKF-SLAM filtert und schätzt nur die aktuelle Pose. Graph SLAM glättet und schätzt alle Posen auf einmal. Das Front-End baut aus Sensordaten einen Graphen mit Posen als Knoten und Constraints als Kanten. Das Back-End sucht die Konfiguration, die den Fehler aller Kanten minimiert. Werkzeuge dafür sind die Gruppe SE(n), die Informationsmatrix und Gradient Descent.</p>
+
+<h2 id="wiederholung">Wiederholung EKF-SLAM mit unbekannten Korrespondenzen <span class="folie">F4–F6</span></h2>
+<div class="box formel">
+  <div class="box-title">Formel · Problemstellung <span class="folie">F4</span></div>
+  $$p(x_t, m \mid z_{1:t}, u_{1:t}) = p(x_1, \dots, x_t, m \mid u_1, \dots, u_t, z_1, \dots, z_t)$$
+  <ul class="symbole">
+    <li>$x_t$ Roboterpose, $m$ Karte, $z_{1:t}$ Messungen, $u_{1:t}$ Controls</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Linke und rechte Seite auf F4</div>
+  <p>Links steht der Online-SLAM-Posterior über die aktuelle Pose $x_t$. Rechts steht der Full-SLAM-Posterior über alle Posen $x_1, \dots, x_t$. Gleich sind die beiden nicht. Den Online-Posterior erhält man aus dem Full-Posterior erst durch Integration über $x_1, \dots, x_{t-1}$ (Thrun, Probabilistic Robotics, Kap. 10).</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Herausforderungen EKF-SLAM UK <span class="anzahl">2</span> <span class="folie">F4</span></div>
+  <ol>
+    <li>Unbekannte Korrespondenzen zwischen Beobachtungen und Landmarken</li>
+    <li>Leistungsanforderungen in Echtzeit</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Lösungsansätze EKF-SLAM UK <span class="anzahl">2</span> <span class="folie">F4</span></div>
+  <ol>
+    <li>Datenassoziationsverfahren</li>
+    <li>Mehrfache Hypothesenverfolgung (MHT)</li>
+  </ol>
+</div>
+<p>Das Kernproblem ist die Zuordnung der Sensormessungen zu Kartenmerkmalen (F5). Die Zuordnung ist wichtig, um Fehlzuordnungen zu vermeiden und die SLAM-Leistung zu verbessern.</p>
+<div class="box merk">
+  <div class="box-title">Methoden der Datenzuordnung <span class="anzahl">3</span> <span class="folie">F5</span></div>
+  <ol>
+    <li>Nearest Neighbor</li>
+    <li>Maximum Likelihood</li>
+    <li>Multiple Hypothesis Tracking</li>
+  </ol>
+</div>
+<p>F6 fasst zusammen. Landmarken sind nicht im Voraus bekannt, die Datenzuordnung wird kritisch, und MHT ist die Lösung. Im EKF-Update-Schritt läuft für jede Hypothese $H_i$ ein eigenes EKF-Update.</p>
+<div class="box formel">
+  <div class="box-title">Formel · MHT im EKF-Update-Schritt <span class="folie">F6</span></div>
+  $$\begin{aligned} K_{H_i} &= \bar\Sigma_{H_i} H(z_t)^T \left(H(z_t)\,\bar\Sigma_{H_i} H(z_t)^T + R\right)^{-1} \\ x_{H_i} &= \bar x_{H_i} + K_{H_i}\,(z_t - h(\bar x_{H_i})) \\ \Sigma_{H_i} &= (I - K_{H_i} H(z_t))\,\bar\Sigma_{H_i} \end{aligned}$$
+  <ul class="symbole">
+    <li>$H_i$ Hypothese $i$, jede mit eigenem Mittelwert und eigener Kovarianz</li>
+    <li>$H(z_t)$ Jakobimatrix des Messmodells, $R$ hier das Messrauschen</li>
+  </ul>
+  <p>Die Hypothesen werden nach der Wahrscheinlichkeitsdichte $p(z_t \mid x_t, m_t)$ gewichtet.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · $R$ statt $Q$</div>
+  <p>F6 schreibt das Messrauschen im Kalman-Gain als $R$. In Kapitel 3 und bei Thrun ist $R_t$ das Bewegungsrauschen und $Q_t$ das Messrauschen. Gemeint ist hier dasselbe wie $Q_t$.</p>
+</div>
+
+<h2 id="einleitung">Graph SLAM Einleitung <span class="folie">F8</span><span class="pruef">★ Prüfung</span></h2>
+<table>
+  <thead><tr><th></th><th>EKF SLAM (Filtering)</th><th>Graph SLAM (Smoothing)</th></tr></thead>
+  <tbody>
+    <tr><td>Problem</td><td>Online SLAM $p(x_t \mid z_{1:t}, u_{1:t}, x_0)$</td><td>Full SLAM $p(x_{1:t} \mid z_{1:t}, u_{1:t}, x_0)$</td></tr>
+    <tr><td>Bestimmt</td><td>Posterior über die aktuelle Pose $x_t$</td><td>Posterior über alle Posen $x_{1:t}$</td></tr>
+    <tr><td>Darstellung</td><td>Mittelwert und Kovarianz</td><td>»Graphen-Netzwerk«, das die Log-Likelihood der Daten darstellt</td></tr>
+  </tbody>
+</table>
+<ul class="symbole">
+  <li>Posterior: A-Posteriori-Wahrscheinlichkeit</li>
+  <li>Log-Likelihood: logarithmische Plausibilität</li>
+  <li>$x_0$ bekannte Startpose</li>
+</ul>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Die Karte fehlt auf F8</div>
+  <p>Bei Thrun und Grisetti steht die Karte mit im Posterior. Online SLAM ist $p(x_t, m \mid z_{1:t}, u_{1:t})$, Full SLAM ist $p(x_{1:t}, m \mid z_{1:t}, u_{1:t})$. F8 lässt $m$ weg. Das passt zu einem reinen Pose Graph, in dem nur Posen geschätzt werden. Für die Prüfung die Folienfassung kennen und wissen, dass in der Literatur $m$ dabeisteht.</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Von der Log-Likelihood zur Fehlersumme</div>
+  <p>Ist jede Messung gaußverteilt, gilt für eine Kante $p(z_{ij} \mid x_i, x_j) \propto \exp(-\tfrac12 e_{ij}^T\Omega_{ij}e_{ij})$. Der Logarithmus macht aus dem Produkt über alle Kanten eine Summe. Maximale Log-Likelihood heißt dann minimale Summe $\sum e_{ij}^T\Omega_{ij}e_{ij}$. Genau diese Summe ist $F(x)$ auf F30.</p>
+</div>
+
+<h2 id="grundidee">Grundidee <span class="folie">F9–F12</span></h2>
+<p>Die Roboterbewegung wird aus kinematischen und dynamischen Constraints (Beschränkungen) geschätzt. Diese Constraints entstehen durch Odometrie. Constraints zwischen Posen über die Zeit sind von Natur aus ungenau (F9). Die Abbildung auf F9 zeigt einen Roboter in unbekanntem Bereich mit einer Kette aus Posen und gestrichelten Beschränkungen.</p>
+<p>Korrigiert wird durch wiedererkannte Bereiche (F10). Bei Landmarken gibt es Constraints von mehreren Posen zur gleichen Landmarke. Eine Loop Closure (Schleifenerkennung) erlaubt direkte Constraints zu Posen aus der Vergangenheit. Daraus entsteht die Graph-Struktur. Die Abbildung auf F10 zeigt eine Runde, die mit einer Schleifenerkennung zur ersten Pose zurückverbunden wird.</p>
+<h3 id="grundidee-graph">Graph-Struktur <span class="folie">F11</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Graph SLAM</div>
+  <p>Das Problem wird als Graph dargestellt. Jeder <strong>Knoten</strong> (Node) entspricht einer Pose. Jede <strong>Kante</strong> (Edge) zwischen zwei Knoten entspricht einer räumlichen Einschränkung (spatial constraint). Man unterscheidet Bewegungs- und Messeinschränkungen. Graph SLAM erstellt einen Graphen und ermittelt die wahrscheinlichste Graph-Konfiguration, die den Fehler aller Constraints minimiert.</p>
+</div>
+<h3 id="grundidee-beispiel">Beispiel <span class="folie">F12</span></h3>
+<p>Jede Pose in der Karte korrespondiert zu einem Knoten im Graphen. Jede Kante korrespondiert zu räumlichen Abhängigkeiten. Aus dem Graphen entsteht die am wahrscheinlichsten stimmende Karte. Die Abbildung auf F12 (aus Grisetti et al.) zeigt dieselbe Karte unoptimiert, verzerrt und doppelt, und optimiert, mit geraden Gängen.</p>
+<div data-viz="k6-posegraph" data-title="Pose-Graph-Baukasten">Eigenes Beispiel. Der Roboter fährt eine Runde mit 12 Posen. »Fahren« fügt einen Knoten und eine Odometrie-Kante hinzu. Wegen des Winkelfehlers je Schritt driftet die Schätzung (blau) von den wahren Posen (grau) weg. Zurück am Start fügt »Loop Closure hinzufügen« eine Kante von der letzten zur ersten Pose ein. Rote Kanten sind stark gespannt, ihr Fehler $e^T\Omega e$ ist groß. »Optimieren« führt Gradient Descent auf $F(x) = \sum e_{ij}^T\Omega_{ij}e_{ij}$ aus, und der Graph entspannt sich wie ein Federnetz. Pose $x_0$ bleibt als Anker fest. Probiere auch, einen Knoten mit der Maus wegzuziehen und danach wieder zu optimieren, oder das Gewicht der Loop Closure zu ändern.</div>
+
+<h2 id="aufbau">Aufbau <span class="folie">F13</span><span class="pruef">★ Prüfung</span></h2>
+<p>Graph SLAM ist ein Zusammenspiel von Front-End und Back-End. Eine konsistente Karte hilft bei der Bestimmung neuer Beschränkungen, weil sie den Suchraum verkleinert.</p>
+<div data-viz="k6-aufbau" data-title="Graph-SLAM Übersicht" data-badge="Ablauf">Nachbau der Übersicht von F13. Klicke »Nächster Schritt«. Sensordaten gehen in die Graph-Erstellung (Front-End). Sie liefert den Graphen aus Knoten und Kanten an die Graph-Optimierung (Back-End). Das Back-End gibt die Positionen der Knoten an das Front-End zurück.</div>
+<div class="box merk">
+  <div class="box-title">Bausteine der Graph-SLAM-Übersicht <span class="anzahl">5</span> <span class="folie">F13</span></div>
+  <ol>
+    <li>Sensordaten als Eingang</li>
+    <li>Graph-Erstellung (Front-End)</li>
+    <li>Graph (Knoten und Kanten) vom Front-End zum Back-End</li>
+    <li>Graph-Optimierung (Back-End)</li>
+    <li>Positionen der Knoten vom Back-End zurück zum Front-End</li>
+  </ol>
+</div>
+
+<h2 id="notation">Notation <span class="folie">F14–F16</span></h2>
+<h3 id="notation-symbole">Symbole und Operatoren <span class="folie">F14</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die Notation ist an Grisetti et al. angelehnt.</p>
+<div class="box merk">
+  <div class="box-title">Notation Graph SLAM <span class="anzahl">4</span> <span class="folie">F14</span></div>
+  <ol>
+    <li>$x_i$ Pose zum Zeitpunkt $t = i$, in 2D $x_i \in SE(2)$, in 3D $x_i \in SE(3)$</li>
+    <li>$z_{ij}$ Messung, die von den Posen $x_i$ und $x_j$ wahrgenommen wurde, also die Verbindung zwischen $x_i$ und $x_j$</li>
+    <li>$u_i$ Odometrie zum Zeitpunkt $t = i$</li>
+    <li>$c_i$ Loop Closure zum Zeitpunkt $t = i$</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Kompositionsoperatoren</div>
+  $$x_i \oplus z_i \to x_{i+1}, \qquad x_i \ominus x_j \to z_{ij}$$
+  <ul class="symbole">
+    <li>$\oplus$ Komposition von Posen, kombiniert eine Pose mit einer Transformation</li>
+    <li>$\ominus$ umgekehrter Kompositionsoperator, berechnet die relative Transformation zwischen zwei Posen</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Reihenfolge bei $\ominus$</div>
+  <p>F14 schreibt $x_i \ominus x_j \to z_{ij}$. Foliensatz 7 (F19) schreibt dagegen $x_j \ominus x_i := \log(x_i^{-1}x_j)$. In der Literatur (Grisetti, Solà) ist $z_{ij}$ die Pose $x_j$ gesehen von $x_i$, also $z_{ij} \approx x_j \ominus x_i = x_i^{-1}x_j$. Gerechnet wird in diesem Skript immer $z_{ij} = M_i^{-1}M_j$. Außerdem nutzt F14 bei $\oplus$ die Messung $z_i$, F18 für Odometrie dagegen $u_i$.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Spezielle Euklidische Gruppe</div>
+  <p>F14 und F15 nennen SE(n) »Euklidische Gruppe«. Genau heißt SE(n) <strong>Spezielle</strong> Euklidische Gruppe. Die Euklidische Gruppe E(n) enthält auch Spiegelungen. SE(n) enthält nur Starrkörperbewegungen mit $\det R = +1$.</p>
+</div>
+
+<h3 id="se-n">Notation Euklidische Gruppe SE(n) <span class="folie">F15</span><span class="pruef">★ Prüfung</span></h3>
+<p>Wie $\oplus$ und $\ominus$ implementiert werden, hängt von der Repräsentation der Transformation ab. In SE(2) und SE(3) passieren Rotation und Translation gleichzeitig. Im Gegensatz dazu stehen sie in $T(n) \times SO(n)$ separat nebeneinander.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Transformation in SE(n)</div>
+  $$M = \begin{bmatrix} R & t \\ 0 & 1 \end{bmatrix}, \qquad t \in \mathbb R^n,\ R \in SO(n)$$
+  <ul class="symbole">
+    <li>Komposition $\oplus$: Multiplikation der Transformationsmatrizen, $x_i \oplus x_j \;\hat=\; M_iM_j$</li>
+    <li>Umgekehrte Komposition $\ominus$: Multiplikation mit der inversen Transformationsmatrix $M^{-1}$</li>
+  </ul>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · SE(2) ausgeschrieben</div>
+  <p>Eine 2D-Pose $x = (x, y, \theta)$ hat die homogene $3\times3$-Matrix und die Inverse</p>
+  $$M = \begin{bmatrix} \cos\theta & -\sin\theta & x \\ \sin\theta & \cos\theta & y \\ 0 & 0 & 1 \end{bmatrix}, \qquad M^{-1} = \begin{bmatrix} R^T & -R^T t \\ 0 & 1 \end{bmatrix}$$
+  <p>Das Produkt $M_1M_2$ hat die Rotation $R_1R_2$ und die Translation $R_1t_2 + t_1$. Die zweite Translation wird also mit der ersten Rotation gedreht. In $T(n)\times SO(n)$ wäre die Translation einfach $t_1 + t_2$. Das meint »gleichzeitig« auf F15.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Komposition $\oplus$ als Matrixprodukt (eigenes Beispiel)</div>
+  <p>Gegeben: $x_i = (2;\ 1;\ 90^\circ)$ und die Odometrie $u_i = (3;\ 1;\ 90^\circ)$ im Roboterkoordinatensystem. Mit $\cos 90^\circ = 0$ und $\sin 90^\circ = 1$:</p>
+  <ol>
+    <li>$$M_i = \begin{bmatrix} 0 & -1 & 2 \\ 1 & 0 & 1 \\ 0 & 0 & 1 \end{bmatrix}, \qquad M_u = \begin{bmatrix} 0 & -1 & 3 \\ 1 & 0 & 1 \\ 0 & 0 & 1 \end{bmatrix}$$</li>
+    <li>Zeile mal Spalte, zum Beispiel $$m_{11} = 0\cdot0 + (-1)\cdot1 = -1, \quad m_{13} = 0\cdot3 + (-1)\cdot1 + 2 = 1, \quad m_{23} = 1\cdot3 + 0\cdot1 + 1 = 4$$ $$M_iM_u = \begin{bmatrix} -1 & 0 & 1 \\ 0 & -1 & 4 \\ 0 & 0 & 1 \end{bmatrix}$$</li>
+    <li>Ablesen: Translation $(1;\ 4)$, $\cos\theta = -1$, also $\theta = 180^\circ$. Ergebnis $x_{i+1} = (1;\ 4;\ 180^\circ)$.</li>
+  </ol>
+  <p>Kontrolle: Der Roboter schaut nach oben. 3 m nach vorne sind $+3$ in $y$, 1 m nach links ist $-1$ in $x$. Von $(2;\ 1)$ aus landet er bei $(1;\ 4)$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Relative Pose mit $M_i^{-1}M_j$ (eigenes Beispiel)</div>
+  <p>Gegeben: $x_i = (2;\ 1;\ 90^\circ)$ und $x_j = (1;\ 4;\ 180^\circ)$. Gesucht ist $z_{ij}$, also $x_j$ aus Sicht von $x_i$.</p>
+  <ol>
+    <li>$R_i^T = \begin{bmatrix} 0 & 1 \\ -1 & 0 \end{bmatrix}$ und $$-R_i^Tt_i = -(0\cdot2 + 1\cdot1;\ -1\cdot2 + 0\cdot1) = (-1;\ 2)$$</li>
+    <li>$$M_i^{-1}M_j = \begin{bmatrix} 0 & 1 & -1 \\ -1 & 0 & 2 \\ 0 & 0 & 1 \end{bmatrix}\begin{bmatrix} -1 & 0 & 1 \\ 0 & -1 & 4 \\ 0 & 0 & 1 \end{bmatrix} = \begin{bmatrix} 0 & -1 & 3 \\ 1 & 0 & 1 \\ 0 & 0 & 1 \end{bmatrix}$$</li>
+    <li>Ergebnis $z_{ij} = (3;\ 1;\ 90^\circ)$.</li>
+  </ol>
+  <p>Kontrolle: Das ist genau die Odometrie aus dem Beispiel davor. $\ominus$ macht $\oplus$ rückgängig.</p>
+</div>
+<div data-viz="k6-se2" data-title="SE(2): Komposition, relative Pose und Kantenfehler">Zwei Posen als Koordinatensysteme, rote Achse $x$, grüne Achse $y$. Ziehe $x_i$ und $x_j$ und drehe sie mit den Reglern. Rechts stehen $M_i$, $M_j$ und die relative Pose $M_i^{-1}M_j$. Startwerte sind die Rechenbeispiele oben. »Messung festhalten« speichert die aktuelle relative Pose als Messung $z_{ij}$. Bewegst du danach $x_j$, zeigt die blaue Ellipse, wo $x_j$ laut Messung liegen sollte, und der orange Pfeil den Fehler $e_{ij}$ wie auf F31.</div>
+
+<h3 id="lie">Lie-Gruppen für Bewegungen <span class="folie">F16</span></h3>
+<p>F16 zeigt eine Tabelle aus Solà et al. (»A micro Lie theory«) mit Lie-Gruppen für die Robotik. Hier die wichtigsten Spalten in eigener Darstellung.</p>
+<table>
+  <thead><tr><th>Bewegung</th><th>Gruppe</th><th>Größe</th><th>DoF</th><th>Komposition</th></tr></thead>
+  <tbody>
+    <tr><td>n-D-Vektor</td><td>$\mathbb R^n$</td><td>$n$</td><td>$n$</td><td>$v_1 + v_2$</td></tr>
+    <tr><td>Kreis</td><td>$S^1$</td><td>2</td><td>1</td><td>$z_1z_2$</td></tr>
+    <tr><td>Rotation 2D</td><td>$SO(2)$</td><td>4</td><td>1</td><td>$R_1R_2$</td></tr>
+    <tr><td>Starrkörper 2D</td><td>$SE(2)$</td><td>9</td><td>3</td><td>$M_1M_2$</td></tr>
+    <tr><td>3-Sphäre</td><td>$S^3$</td><td>4</td><td>3</td><td>$q_1q_2$</td></tr>
+    <tr><td>Rotation 3D</td><td>$SO(3)$</td><td>9</td><td>3</td><td>$R_1R_2$</td></tr>
+    <tr><td>Starrkörper 3D</td><td>$SE(3)$</td><td>16</td><td>6</td><td>$M_1M_2$</td></tr>
+  </tbody>
+</table>
+<p>»Größe« ist die Zahl der gespeicherten Einträge, DoF (Freiheitsgrade) die Dimension. Elemente sind ein Vektor $v$, eine komplexe Zahl $z$ mit $|z| = 1$, eine Rotationsmatrix $R$ mit $R^TR = I$, ein Einheitsquaternion $q$ oder eine Matrix $M = \begin{bmatrix} R & t \\ 0 & 1 \end{bmatrix}$. Auf einen Punkt $x$ wirken sie als $v + x$, $zx$, $Rx$, $qxq^*$ und $Rx + t$. Eine SE(2)-Pose speichert 9 Zahlen, hat aber nur 3 Freiheitsgrade $(x, y, \theta)$.</p>
+
+<h2 id="frontend">Front-End <span class="folie">F18–F26</span></h2>
+<h3 id="graph">Der Graph <span class="folie">F18</span><span class="pruef">★ Prüfung</span></h3>
+<p>Der Graph ist die Basis für die globale Optimierung. Er besteht aus $n$ Knoten $x = x_{1:n}$. Zu jedem $x$ gehört eine Transformation $z$. Das Front-End speichert rohe Beobachtungsdaten und Constraints zwischen Posen und Landmarken, also Sensormessungen und Bewegungsinformationen.</p>
+<div class="box merk">
+  <div class="box-title">Arten von Kanten zwischen $x_i$ und $x_j$ <span class="anzahl">2</span> <span class="folie">F18</span></div>
+  <ol>
+    <li>Odometrie $x_i \oplus u_i \to x_j$</li>
+    <li>Virtuelle Beschränkung $x_i \oplus z_{ij} \to x_j$, etwa aus einer Loop Closure</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F18 zeigt die Runde von F10. Die Kanten entlang der Runde sind Beschränkungen aus Odometrie, die Kante zurück zur ersten Pose ist eine virtuelle Beschränkung.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Pose Graph und Graph mit Landmarken</div>
+  <p>F11 sagt, jeder Knoten ist eine Pose. Das ist ein reiner Pose Graph. In Thruns GraphSLAM (F20 bis F22) sind auch Landmarken Knoten, und Kanten verbinden Posen mit Landmarken. Ein Pose Graph entsteht daraus, indem man die Landmarken-Beobachtungen in virtuelle Messungen zwischen Posen umrechnet.</p>
+</div>
+
+<h3 id="hypothesenraum">Einschränkung des Hypothesenraums <span class="folie">F19</span><span class="pruef">★ Prüfung</span></h3>
+<ul>
+  <li>Einschränkungen sind Beziehungen zwischen Posen. Sie sind hochdimensional und nichtlinear. Die Dimension wird durch Filterung vermindert, zum Beispiel durch Aussortieren von Ausreißern.</li>
+  <li>Maximum-Likelihood-Datenassoziation nimmt die wahrscheinlichste Assoziation an.</li>
+  <li><strong>Problem</strong>: Die Datenassoziation verändert die Graph-Topologie.</li>
+  <li>Nach jeder Graph-Optimierung werden alle Assoziationen neu evaluiert. Eine Assoziation kann sich also über die Zeit ändern.</li>
+  <li>Dafür braucht es eine initiale Schätzung des Graphen.</li>
+</ul>
+<div class="box merk">
+  <div class="box-title">Einschränkung des Hypothesenraums <span class="anzahl">4</span> <span class="folie">F19</span></div>
+  <ol>
+    <li>Constraints sind hochdimensional und nichtlinear, daher Dimension durch Filterung vermindern (Ausreißer aussortieren)</li>
+    <li>Maximum-Likelihood-Datenassoziation, die wahrscheinlichste Assoziation annehmen</li>
+    <li>Problem: Datenassoziation verändert die Graph-Topologie, deshalb alle Assoziationen nach der Optimierung neu evaluieren</li>
+    <li>Benötigt eine initiale Schätzung des Graphen</li>
+  </ol>
+</div>
+
+<h3 id="beispiel-aufbau">Beispiel Aufbau des Graphen <span class="folie">F20</span></h3>
+<p>F20 folgt Thrun, Fig. 11.2. Neben jedem Teilbild steht die Informationsmatrix.</p>
+<ol>
+  <li><strong>Initialbeobachtung (a)</strong>: Die erste Pose $x_1$ und die Landmarke $m_1$ werden Knoten. Eine Kante repräsentiert die Beobachtung von $m_1$ aus $x_1$.</li>
+  <li><strong>Roboterbewegung (b)</strong>: Der Roboter fährt von $x_1$ zu $x_2$. Eine Kante verbindet die Posen $x_1$ und $x_2$.</li>
+  <li><strong>Mehrere Schritte später (c)</strong>: Der Graph ist um die Posen $x_3, x_4$ und die Landmarken $m_2, m_3, m_4$ erweitert. Neue Beobachtungen erzeugen zusätzliche Kanten.</li>
+</ol>
+<div data-viz="k6-frontend" data-title="Front-End baut Graph und Informationsmatrix" data-badge="Schritt für Schritt">Eigenes Beispiel nach dem Muster von F20 und F22. Jeder Klick auf »Nächste Kante« fügt eine Bewegungs- oder Beobachtungskante hinzu. Rechts leuchten die vier Einträge auf, die diese Kante in $\Omega$ füllt: die beiden Diagonalfelder und die beiden Kreuzfelder. Die Matrix bleibt dünn besetzt, weil jede Kante nur zwei Knoten verbindet. Die Checkbox zeigt als eigene Ergänzung, was beim Wegmarginalisieren alter Posen passiert. Die Landmarken werden untereinander verbunden und die Matrix wird dicht, wie die Kovarianz im EKF-SLAM.</div>
+
+<h3 id="kanonisch">Kanonische Form von Normalverteilungen <span class="folie">F21</span></h3>
+<p>Der Belief $bel(x_t)$ über den Roboterzustand ist eine Gauß-Verteilung. Bekannt ist bereits die Momentenform mit $\mu$ und $\Sigma$. Die kanonische Form nutzt stattdessen $\Omega$ und $\xi$ (Information Filter, Thrun Kap. 3.5.1).</p>
+<div class="box formel">
+  <div class="box-title">Formel · Kanonische Form</div>
+  $$\Omega = \Sigma^{-1}, \qquad \xi = \Sigma^{-1}\mu$$
+  <ul class="symbole">
+    <li>$\Omega$ Informationsmatrix</li>
+    <li>$\xi$ Informationsvektor</li>
+    <li>$\mu$, $\Sigma$ Mittelwert und Kovarianz der Momentenform</li>
+  </ul>
+</div>
+<p>Vorteile der Darstellung laut F21: $\Omega$ ist symmetrisch und positiv semidefinit, alle Eigenwerte sind $\ge 0$. Die Mahalanobis-Distanz ist die quadratische Distanz gewichtet nach $\Omega$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Mahalanobis-Distanz mit $\Omega$</div>
+  $$d_M^2 = (x - \mu)^T\,\Omega\,(x - \mu)$$
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Semidefinit oder definit, Distanz oder Quadrat</div>
+  <p>Als Inverse einer Kovarianzmatrix ist $\Omega$ sogar positiv definit, alle Eigenwerte sind $> 0$. Im Graph SLAM baut man $\Omega$ aber aus den Kanten auf. Ohne festgehaltenen Anker kann der ganze Graph verschoben werden, ohne dass sich ein Fehler ändert. Dann hat $\Omega$ Eigenwerte gleich 0 und ist nur positiv semidefinit. Beide Aussagen stimmen also je nach Situation. Außerdem ist $(x - \mu)^T\Omega(x - \mu)$ das <strong>Quadrat</strong> der Mahalanobis-Distanz. Die Distanz selbst ist die Wurzel daraus.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Kanonische Form in 2D (eigenes Beispiel)</div>
+  <p>Gegeben: $\mu = (3;\ 1)$ und $\Sigma = \begin{bmatrix} 2 & 1 \\ 1 & 1 \end{bmatrix}$.</p>
+  <ol>
+    <li>$\det\Sigma = 2\cdot1 - 1\cdot1 = 1$.</li>
+    <li>Inverse einer $2\times2$-Matrix: Diagonale tauschen, Nebendiagonale negieren, durch die Determinante teilen. $$\Omega = \frac{1}{1}\begin{bmatrix} 1 & -1 \\ -1 & 2 \end{bmatrix} = \begin{bmatrix} 1 & -1 \\ -1 & 2 \end{bmatrix}$$</li>
+    <li>$$\xi = \Omega\mu = \begin{bmatrix} 1\cdot3 - 1\cdot1 \\ -1\cdot3 + 2\cdot1 \end{bmatrix} = \begin{bmatrix} 2 \\ -1 \end{bmatrix}$$</li>
+    <li>Quadrierte Mahalanobis-Distanz von $x = (4;\ 1)$: $\Delta = (1;\ 0)$, $\Delta^T\Omega\Delta = 1$. Für $x = (3;\ 2)$: $\Delta = (0;\ 1)$, $\Delta^T\Omega\Delta = 2$.</li>
+  </ol>
+  <p>Beide Punkte liegen euklidisch 1 m von $\mu$ entfernt. In $y$ ist die Varianz kleiner, die Information also größer. Deshalb zählt die Abweichung in $y$ doppelt.</p>
+</div>
+
+<h3 id="informationsmatrix">Informationsmatrix Ω <span class="folie">F22</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die Informationsmatrix ist ein Maß für die aus den Sensorbeobachtungen gewonnenen Informationen.</p>
+<div class="box def">
+  <div class="box-title">Definition · Informationsmatrix</div>
+  <p>$\Omega = \Sigma^{-1}$. Der Eintrag $\Omega_{ij}$ gibt an, wie sicher wir uns über die Beziehung zwischen der $i$-ten und der $j$-ten Variable sind.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Eigenschaften der Informationsmatrix im SLAM <span class="anzahl">3</span> <span class="folie">F22</span></div>
+  <ol>
+    <li>Sparse Struktur: Nicht alle Variablen hängen voneinander ab, das ist recheneffizienter.</li>
+    <li>SLAM Constraints: $\Omega$ quantifiziert die Constraints zwischen Knoten (Posen und Landmarken) auf Basis der Sensormessungen.</li>
+    <li>Die Constraints werden während der Optimierung adaptiert.</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F22 ist dieselbe wie auf F20 (Thrun S. 342). Mit jedem Schritt kommen dunkle Felder in $\Omega$ hinzu, aber nur dort, wo eine Kante zwei Knoten verbindet.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Warum dünn besetzt, und was adaptiert wird</div>
+  <p>Eine Kante zwischen Knoten $i$ und $j$ addiert nur Beiträge an den Stellen $(i,i)$, $(j,j)$, $(i,j)$ und $(j,i)$. Ein Eintrag $\Omega_{ij} = 0$ heißt, dass $i$ und $j$ bei gegebenen anderen Variablen bedingt unabhängig sind. Die Kovarianz $\Sigma = \Omega^{-1}$ ist dagegen meist voll besetzt. In Thruns GraphSLAM wird $\Omega$ in jeder Iteration durch Linearisierung um die aktuelle Schätzung neu aufgebaut. In diesem Sinn wird es während der Optimierung adaptiert. Die Messunsicherheit $\Omega_{ij}$ einer einzelnen Kante bleibt dabei gleich.</p>
+</div>
+
+<h3 id="loop-closure">Schleifenschlusserkennung <span class="folie">F23</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Aspekt</th><th>Inhalt</th></tr></thead>
+  <tbody>
+    <tr><td>Rolle im Optimierungsprozess</td><td>Entscheidend für Korrektur und Verfeinerung des Graphen. Fügt starke Kanten (zuverlässige Messungen) zur Fehlerfunktion hinzu.</td></tr>
+    <tr><td>Integration in den Back-End-Prozess</td><td>Schleifenschlüsse liefern zusätzliche Messungen und reduzieren den kumulativen Fehler.</td></tr>
+    <tr><td>Auswirkungen auf die Fehlerfunktion</td><td>Verbinden nicht aufeinanderfolgende Posen und helfen, den Gesamtfehler zu reduzieren.</td></tr>
+    <tr><td>Mathematische Darstellung</td><td>Schleifenschlusskante $x_\text{loop} \oplus z_\text{closure} \to x_\text{current}$, der Fehler $e_\text{loop}(x_\text{loop}, x_\text{current})$ wird in die Minimierung einbezogen.</td></tr>
+    <tr><td>Ziel</td><td>Verfeinerung des Graphen durch genauere Posenverknüpfungen an wiedererkannten Orten.</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Wirkung von Schleifenschlüssen <span class="anzahl">4</span> <span class="folie">F23</span></div>
+  <ol>
+    <li>Starke Kanten (zuverlässige Messungen) in der Fehlerfunktion</li>
+    <li>Zusätzliche Messungen für das Back-End</li>
+    <li>Reduzierung des kumulativen Fehlers</li>
+    <li>Verbinden nicht aufeinanderfolgende Posen</li>
+  </ol>
+</div>
+
+<h3 id="lowdrift">Verfahren 1 · Low Drift Assumption <span class="folie">F24</span></h3>
+<p>Unter der Annahme geringer Drift sind Posen mit niedriger euklidischer oder Mahalanobis-Distanz zur aktuellen Pose potentielle Loop Closures. Die Transformation dazwischen wird über Deskriptoren und Feature Matching ermittelt, zum Beispiel mit FPFH und RANSAC. Ist die Distanz zu hoch, wird die Loop Closure ausgeschlossen.</p>
+<p>Die Abbildung auf F24 zeigt Pose 1, Pose 2 und die aktuelle Pose $n$. Ein Kreis um $n$ markiert die möglichen Loop Closures. Die Transformation $T$ von Pose $n$ zu Pose 2 kommt aus dem Deskriptor-Matching.</p>
+<div data-viz="k6-lowdrift" data-title="Low Drift Assumption: Suchbereich für Loop Closures">Eigenes Beispiel. Der Roboter fährt eine Runde (grau wahr, blau geschätzt) und kommt zum Start zurück. Mit »aktuelle Pose n« fährst du entlang der Bahn. Alte Posen im Suchbereich sind grüne Kandidaten. Die letzten Posen vor $n$ zählen nicht. Erhöhe die Drift. Dann liegt der wirklich wiederbesuchte Ort in der Schätzung zu weit weg, und die echte Loop Closure wird verpasst (roter Ring). Ein großer Radius findet sie wieder, liefert aber auch falsche Kandidaten. Bei »Mahalanobis« wächst die Toleranz mit der Unsicherheit, also mit der Zahl der Schritte seit der alten Pose.</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · FPFH und RANSAC</div>
+  <p>FPFH (Fast Point Feature Histograms) ist ein Deskriptor für Punkte in Punktwolken. RANSAC schätzt aus diesen Zuordnungen robust eine Transformation, indem es wiederholt zufällige kleine Teilmengen nimmt und die Lösung mit den meisten passenden Punkten behält.</p>
+</div>
+
+<h3 id="vpr">Verfahren 2 · Visual Place Recognition <span class="folie">F25</span></h3>
+<p>Visual Place Recognition ist ein Teilgebiet des Deep Learning zur Wiedererkennung von Umgebungen. Aktuell sind Vision Transformer die Basis. Gematcht wird zweistufig, global mit dem ganzen Bild und lokal mit Bildausschnitten. Die Abbildung auf F25 (SelaVPR) zeigt ein ViT-Backbone. Globale Features holen die Top-k-Kandidaten, dichte lokale Features sortieren sie neu (Re-ranking).</p>
+<table>
+  <thead><tr><th></th><th>Low Drift Assumption</th><th>Visual Place Recognition</th></tr></thead>
+  <tbody>
+    <tr><td>Kandidaten aus</td><td>geringer euklidischer oder Mahalanobis-Distanz der Posen</td><td>Ähnlichkeit der Bilder, unabhängig von der Posenschätzung</td></tr>
+    <tr><td>Transformation</td><td>Deskriptoren und Feature Matching, z. B. FPFH und RANSAC</td><td>zweistufiges Matching global und lokal</td></tr>
+    <tr><td>Grenze</td><td>bei großer Drift fällt der Ort aus dem Suchbereich</td><td>braucht gelerntes Modell (Vision Transformer)</td></tr>
+  </tbody>
+</table>
+
+<h3 id="praxis">Front-End in der Praxis <span class="folie">F26</span></h3>
+<p>F26 zeigt das Front-End eines aktuellen Graph SLAM für Robotik (IEEE 9341176). Robot-State-Knoten $x_0, x_1, \dots$ werden durch verschiedene Faktoren verbunden. Es gibt IMU-Preintegration-Faktoren aus IMU-Messungen, Lidar-Odometrie-Faktoren aus Lidar-Keyframes und Scan Matching, GPS-Faktoren an einzelnen Knoten und Loop-Closure-Faktoren zu weit zurückliegenden Knoten. Ein Graph kann also Kanten aus vielen Sensoren kombinieren.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Welches System</div>
+  <p>Das Paper unter dieser IEEE-Nummer ist LIO-SAM (Shan et al., 2020), ein eng gekoppeltes Lidar-Inertial-SLAM auf Basis eines Faktorgraphen.</p>
+</div>
+
+<h2 id="backend">Back-End <span class="folie">F28–F31</span></h2>
+<h3 id="problem">Problem und Ziel <span class="folie">F28</span><span class="pruef">★ Prüfung</span></h3>
+<p>Gegeben ist ein System, das durch einen Satz von Beobachtungsfunktionen $\{f_{ij}(x_i, x_j)\}_{i,j=1:n}$ beschrieben wird.</p>
+<ul class="symbole">
+  <li>$x$ Zustandsvektor, der alle Posen $x_i$ enthält</li>
+  <li>$z_{ij}$ Messung, die die Beziehung zwischen den Zuständen $x_i$ und $x_j$ beschreibt</li>
+  <li>$\hat z_{ij} = f_{ij}(x_i, x_j)$ Funktion, die $x_i$ und $x_j$ auf eine vorhergesagte Messung abbildet</li>
+  <li>$z_{1:n}$ die $n$ rauschenden Messungen über $x$</li>
+</ul>
+<div class="box def">
+  <div class="box-title">Definition · Ziel des Back-Ends</div>
+  <p>Schätze den Zustand $x$, der die Messungen $z_{ij}$ am besten erklärt.</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Was heißt »am besten«?</div>
+  <p>F28 stellt die Frage zur Diskussion. Bei gaußschem Rauschen ist »am besten« der Maximum-Likelihood-Zustand. Das ist der Zustand mit der kleinsten Summe der mit $\Omega_{ij}$ gewichteten quadratischen Abweichungen zwischen $z_{ij}$ und $\hat z_{ij}$, also das Minimum von $F(x)$ auf F30.</p>
+</div>
+
+<h3 id="fehlerfunktion">Fehlerfunktion <span class="folie">F29</span><span class="pruef">★ Prüfung</span></h3>
+<p>Schleifenschlüsse tragen entscheidend zur Fehlerfunktion bei. Die Fehlerfunktion misst den Vorhersagefehler im Graphen einschließlich der Schleifenschlüsse. Sie wird bei der Graphoptimierung minimiert.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Fehler einer Kante (Folienfassung)</div>
+  $$e_{ij}(x_i, x_j) = z_{ij}^{-1} \ominus (x_i^{-1} \oplus x_j)$$
+  <ul class="symbole">
+    <li>$e_{ij}(x_i, x_j)$ Fehler zwischen den Roboterposen zu den Zeitpunkten $i$ und $j$</li>
+    <li>$x_i^{-1} \oplus x_j$ vorhergesagte relative Pose $\hat z_{ij}$ aus den aktuellen Schätzungen</li>
+    <li>$z_{ij}$ gemessene relative Pose</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Schreibweise des Fehlers</div>
+  <p>F29 mischt den Operator $\ominus$ mit Matrixinversen. Bei Grisetti et al. lautet der Fehler mit Transformationsmatrizen $$e_{ij} = t2v\!\left(Z_{ij}^{-1}\,(X_i^{-1}X_j)\right)$$ Zuerst wird die vorhergesagte relative Pose $X_i^{-1}X_j$ gebildet, dann mit der inversen Messung $Z_{ij}^{-1}$ multipliziert. $t2v$ liest $(x, y, \theta)$ aus der Matrix. Stimmen Vorhersage und Messung überein, ist das Produkt die Einheitsmatrix und $e_{ij} = 0$. So wird in diesem Skript gerechnet.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Ziel der Fehlerfunktion <span class="anzahl">3</span> <span class="folie">F29</span></div>
+  <ol>
+    <li>Minimierung der Summe der quadratischen Fehler</li>
+    <li>Korrektur der Trajektorie und der Karte</li>
+    <li>Globale Konsistenz durch lokale und Schleifen-Schließungsbedingungen</li>
+  </ol>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Fehler einer Kante (eigenes Beispiel)</div>
+  <p>Gegeben: $x_i = (2;\ 1;\ 90^\circ)$, $x_j = (1;\ 4;\ 180^\circ)$ und die Messung $z_{ij} = (3;\ 0;\ 90^\circ)$ mit $\Omega_{ij} = \operatorname{diag}(4, 4, 16)$.</p>
+  <ol>
+    <li>Vorhersage aus dem Beispiel oben $\hat z_{ij} = X_i^{-1}X_j = (3;\ 1;\ 90^\circ)$.</li>
+    <li>Inverse Messung mit $R^T = \begin{bmatrix} 0 & 1 \\ -1 & 0 \end{bmatrix}$: $-R^Tt = -(0;\ -3) = (0;\ 3)$, also $Z_{ij}^{-1} = (0;\ 3;\ -90^\circ)$.</li>
+    <li>$$Z_{ij}^{-1}\hat Z_{ij} = \begin{bmatrix} 0 & 1 & 0 \\ -1 & 0 & 3 \\ 0 & 0 & 1 \end{bmatrix}\begin{bmatrix} 0 & -1 & 3 \\ 1 & 0 & 1 \\ 0 & 0 & 1 \end{bmatrix} = \begin{bmatrix} 1 & 0 & 1 \\ 0 & 1 & 0 \\ 0 & 0 & 1 \end{bmatrix}$$</li>
+    <li>$e_{ij} = (1;\ 0;\ 0^\circ)$ und $e_{ij}^T\Omega_{ij}e_{ij} = 4\cdot1^2 = 4$.</li>
+  </ol>
+  <p>Deutung: Aus Sicht der gemessenen Pose liegt $x_j$ um 1 m zu weit vorne.</p>
+</div>
+
+<h3 id="optimierung">Optimierung des Graphen <span class="folie">F30</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die Optimierung schließt an die Fehlerfunktion und die Schleifenerkennung an. Algorithmen zur Minimierung der Fehlerfunktion passen die Knotenpositionen unter Berücksichtigung aller Beschränkungen an. Globale Konsistenz entsteht durch Minimierung des Gesamtgraphenfehlers. Das verbessert Kartengenauigkeit und Positionsbestimmung durch Schleifenschlüsse.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Zielfunktion der Graphoptimierung</div>
+  $$F(x) = \sum_{\langle i,j\rangle} e_{ij}^T\,\Omega_{ij}\,e_{ij}, \qquad x^* = \operatorname*{argmin}_x F(x)$$
+  <ul class="symbole">
+    <li>$F(x)$ Gesamtfehler des Graphen, Summe über alle Kanten</li>
+    <li>$\Omega_{ij}$ Informationsmatrix der Kante, gewichtet sichere Messungen stärker</li>
+    <li>$x^*$ optimale Konfiguration aller Posen</li>
+  </ul>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · $F(x)$ für drei Kanten (eigenes Beispiel)</div>
+  <p>Gegeben: Drei Posen mit Winkel $0^\circ$, $x_1 = (0;\ 0)$, $x_2 = (2;\ 0)$, $x_3 = (5;\ 1)$. Odometrie $z_{12} = z_{23} = (2;\ 0;\ 0^\circ)$ mit $\Omega = I$, Loop Closure $z_{13} = (4;\ 0;\ 0^\circ)$ mit $\Omega = 4I$. Bei Winkel 0 ist $R = I$ und $e_{ij} = (x_j - x_i) - z_{ij}$.</p>
+  <ol>
+    <li>$e_{12} = (2 - 2;\ 0 - 0) = (0;\ 0)$, Beitrag 0.</li>
+    <li>$e_{23} = (3 - 2;\ 1 - 0) = (1;\ 1)$, Beitrag $1 + 1 = 2$.</li>
+    <li>$e_{13} = (5 - 4;\ 1 - 0) = (1;\ 1)$, Beitrag $4\cdot(1 + 1) = 8$.</li>
+    <li>$F(x) = 0 + 2 + 8 = 10$.</li>
+  </ol>
+  <p>Die starke Loop-Closure-Kante liefert den größten Beitrag. Die Optimierung zieht deshalb vor allem $x_3$ in Richtung $(4;\ 0)$.</p>
+</div>
+
+<h3 id="posegraph">Kompletter Pose Graph <span class="folie">F31</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Bestandteile des Pose Graphs <span class="anzahl">4</span> <span class="folie">F31</span></div>
+  <ol>
+    <li>Knoten: $x_i$ repräsentiert eine Pose</li>
+    <li>Kanten: räumliche Transformationen zwischen Posen, quantifiziert durch Sensormessungen $z_{ij}$ und deren Unsicherheiten $\Omega_{ij}$, also $\langle z_{ij}, \Omega_{ij}\rangle$</li>
+    <li>Fehler: $e_{ij}(x_i, x_j)$ quantifiziert die Abweichung</li>
+    <li>Optimierung: Fehler minimieren, um die Genauigkeit zu verbessern</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F31 zeigt zwei Knoten $x_i$ und $x_j$, verbunden durch die virtuelle Messung. Von $x_i$ zeigt ein Pfeil zur Messung von $x_j$ aus $x_i$. Sie ist als Ellipse $\langle z_{ij}, \Omega_{ij}\rangle$ dargestellt, das ist die Kante. Von dort zeigt der Fehler $e_{ij}(x_i, x_j)$ auf den tatsächlichen Knoten $x_j$. Die Visualisierung zu SE(2) oben zeigt genau dieses Bild, wenn eine Messung festgehalten ist.</p>
+<div class="box merk">
+  <div class="box-title">Beschriftung der Abbildung auf F31 <span class="anzahl">5</span> <span class="folie">F31</span></div>
+  <ol>
+    <li>Knoten in Graph ($x_i$ und $x_j$)</li>
+    <li>Virtuelle Messung zwischen $x_i$ und $x_j$</li>
+    <li>Messung von $x_j$ aus $x_i$</li>
+    <li>Kante $\langle z_{ij}, \Omega_{ij}\rangle$ als Unsicherheitsellipse</li>
+    <li>Fehler $e_{ij}(x_i, x_j)$ von der Messung zum Knoten $x_j$</li>
+  </ol>
+</div>
+
+<h2 id="pgo">Pose Graph Optimierung <span class="folie">F33–F38</span></h2>
+<h3 id="fitting">Model Fitting <span class="folie">F33</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Fitting eines Modells zu Trainingsdaten</div>
+  <p>Numerisches Setzen der Modellparameter, sodass das Modell die Trainingsdaten so gut wie möglich widerspiegelt.</p>
+</div>
+<p>Dafür nötig sind Trainingsdaten, hier Punkte $(x, y)$, und ein ausgewähltes Modell, hier eine Gerade $y = k\cdot x + d$. Die Abbildung auf F33 zeigt eine Punktewolke mit einer Geraden. Die Steigung $k$ und der Achsenabschnitt $d$ sind die einstellbaren Modellparameter. Die Folie fragt, was »so gut wie möglich« heißt. Die Antwort gibt die Fehlerfunktion.</p>
+
+<h3 id="loss">Fehlerfunktion <span class="folie">F34–F35</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Fehlerfunktion (Loss)</div>
+  <p>Die Fehlerfunktion, englisch Loss, bewertet, wie gut das Modell die Trainingsdaten beschreibt. Die Modellparameter werden so angepasst, dass der Fehler minimal wird, gesucht ist das globale Minimum. In der Praxis hängt sie von den Modellparametern und den Trainingsdaten ab.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Darstellbarkeit der Fehlerfunktion <span class="anzahl">3</span> <span class="folie">F34</span></div>
+  <ol>
+    <li>1 Modellparameter: Linie (Kurve über dem Parameter)</li>
+    <li>2 Modellparameter: Ebene (Fläche über den zwei Parametern)</li>
+    <li>3 oder mehr Modellparameter: nicht mehr geometrisch darstellbar</li>
+  </ol>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Linie und Ebene</div>
+  <p>Mit »Linie« und »Ebene« ist nicht das Modell gemeint, sondern der Graph der Fehlerfunktion. Bei einem Parameter ist das eine Kurve $L(k)$ über einer Achse, bei zwei Parametern eine gekrümmte Fläche $L(k, d)$ über der Parameterebene. Eine echte Gerade oder flache Ebene ist es nicht. F35 und F37 zeigen eine Parabel und eine schüsselförmige Fläche.</p>
+</div>
+<p>F35 zeigt das Beispiel einer Regression mit einer Geraden. Links stehen die Punkte und die gefittete Gerade, rechts die Fehlerfunktion $L(k)$ bei bekanntem $d = 1$. Sie ist eine Parabel mit dem Minimum beim wahren $k = 2{,}5$. Die Folie diskutiert, wie man die Parameter nach der Fehlerfunktion einstellt. Die Antwort ist Gradient Descent.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Mittlerer quadratischer Fehler</div>
+  <p>Die Folien legen die Fehlerfunktion nicht fest. Üblich für die Regression ist der Mean Squared Error</p>
+  $$L(k, d) = \frac{1}{N}\sum_{i=1}^N (k x_i + d - y_i)^2, \qquad \frac{\partial L}{\partial k} = \frac{2}{N}\sum r_i x_i, \qquad \frac{\partial L}{\partial d} = \frac{2}{N}\sum r_i$$
+  <p>mit dem Residuum $r_i = kx_i + d - y_i$. Er ist quadratisch in $k$ und $d$, deshalb die Parabel auf F35.</p>
+</div>
+
+<h3 id="gd">Gradient Descent <span class="folie">F36–F37</span></h3>
+<p>Gradient Descent ist ein iteratives Verfahren zur Minimierung der Fehlerfunktion.</p>
+<div class="box merk">
+  <div class="box-title">Vorgehen beim Gradient Descent <span class="anzahl">3</span> <span class="folie">F36</span></div>
+  <ol>
+    <li>Partielle Ableitung der Fehlerfunktion nach jedem Modellparameter bilden (Gradient)</li>
+    <li>Jeden Modellparameter in Richtung des geringsten Fehlers aktualisieren</li>
+    <li>In sehr kleinen Schritten anpassen (Lernrate, Learning Rate $\eta$)</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Update-Regel</div>
+  $$\theta_{t+1} = \theta_t - \eta\,\nabla_\theta L(\theta_t)$$
+  <ul class="symbole">
+    <li>$\theta$ Modellparameter, $\nabla$ Gradient</li>
+    <li>$L$ Loss-Funktion, $t$ Optimierungsschritt</li>
+    <li>$\eta$ Lernrate</li>
+  </ul>
+  <p>Das Minus geht gegen den Gradienten, also bergab.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Ein Gradient-Descent-Schritt (eigenes Beispiel)</div>
+  <p>Gegeben: Punkte $(-1;\ -1)$, $(0;\ 1)$, $(1;\ 3)$, $(2;\ 5)$, also genau $y = 2x + 1$. Start $k = 0$, $d = 1$, Lernrate $\eta = 0{,}1$, Loss MSE.</p>
+  <ol>
+    <li>Residuen $r_i = 0\cdot x_i + 1 - y_i = (2;\ 0;\ -2;\ -4)$, Loss $L = \frac{4 + 0 + 4 + 16}{4} = 6$.</li>
+    <li>$$\frac{\partial L}{\partial k} = \frac{2}{4}\,(2\cdot(-1) + 0\cdot0 + (-2)\cdot1 + (-4)\cdot2) = \frac12\cdot(-12) = -6$$</li>
+    <li>$$\frac{\partial L}{\partial d} = \frac{2}{4}\,(2 + 0 - 2 - 4) = -2$$</li>
+    <li>Update $k = 0 - 0{,}1\cdot(-6) = 0{,}6$ und $d = 1 - 0{,}1\cdot(-2) = 1{,}2$.</li>
+    <li>Neue Residuen $(1{,}6;\ 0{,}2;\ -1{,}2;\ -2{,}6)$, neuer Loss $L = \frac{2{,}56 + 0{,}04 + 1{,}44 + 6{,}76}{4} = 2{,}7$.</li>
+  </ol>
+  <p>Hält man wie auf F35 $d = 1$ fest, ändert sich nur $k$ auf $0{,}6$, und der Loss sinkt auf $2{,}94$.</p>
+</div>
+<p>F37 zeigt links die Fehlerfunktion abhängig von $k$ bei $d = 1$ und rechts die Fehlerfläche über $k$ und $d$ mit dem Pfad des Gradient Descent. Der Pfad startet bei etwa $(1{,}5;\ 0{,}1)$ und läuft in kleinen Schritten zum Minimum bei $(2{,}5;\ 1)$.</p>
+<div data-viz="k6-gd" data-title="Gradient Descent beim Geradenfit">Links die Trainingsdaten (wahr $k = 2{,}5$, $d = 1$ wie auf F35) und die aktuelle Gerade. Rechts die Loss-Fläche $L(k, d)$ mit dem Pfad, dunkel heißt kleiner Fehler. Mit »Modellparameter« schaltest du auf die Loss-Kurve $L(k)$ bei festem $d = 1$ um. Klicke in die rechte Darstellung, um einen Startpunkt zu setzen. Probiere verschiedene Lernraten. Kleine $\eta$ kriechen, mittlere konvergieren schnell, und ab etwa $\eta = 0{,}75$ springt das Verfahren über das Minimum hinaus und divergiert. Der Loss ist hier der MSE (eigene Ergänzung).</div>
+
+<h3 id="sowhat">So What in SLAM <span class="folie">F38</span><span class="pruef">★ Prüfung</span></h3>
+<p>Optimierung angewendet auf SLAM heißt Pose Graph Optimierung. Entscheidend ist die richtige Formulierung des Modells.</p>
+<div class="box merk">
+  <div class="box-title">Optimierung in SLAM <span class="anzahl">3</span> <span class="folie">F38</span></div>
+  <ol>
+    <li>Optimierte Parameter sind die Transformationen zwischen den Knoten am Graphen.</li>
+    <li>Der Fehler ergibt sich aus redundanter Information im Graphen.</li>
+    <li>Die Parameter (Transformationen) werden schrittweise angepasst, um den Fehler zu minimieren.</li>
+  </ol>
+</div>
+<table>
+  <thead><tr><th>Geradenfit</th><th>Pose Graph Optimierung</th></tr></thead>
+  <tbody>
+    <tr><td>Parameter $k, d$</td><td>Posen $x_1, \dots, x_n$ der Knoten</td></tr>
+    <tr><td>Trainingsdaten $(x_i, y_i)$</td><td>Messungen $z_{ij}$ mit $\Omega_{ij}$</td></tr>
+    <tr><td>Residuum $kx_i + d - y_i$</td><td>Kantenfehler $e_{ij}$</td></tr>
+    <tr><td>Loss MSE</td><td>$F(x) = \sum e_{ij}^T\Omega_{ij}e_{ij}$</td></tr>
+  </tbody>
+</table>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Werden alle Transformationen optimiert?</div>
+  <p>F38 stellt das zur Diskussion. Nein. Die Messungen $z_{ij}$ sind Daten und bleiben fest, angepasst werden die Posen der Knoten. Auch die erste Pose wird nicht optimiert. Sie wird als Anker festgehalten, sonst ließe sich der ganze Graph verschieben und drehen, ohne dass sich $F(x)$ ändert. Das ist der Grund für die Semidefinitheit von $\Omega$ auf F21. Redundanz entsteht nur, wenn es mehr Kanten als für eine Kette nötig gibt, etwa durch Loop Closures. Ohne sie ist jede Kantenkette fehlerfrei erfüllbar und $F(x) = 0$.</p>
+</div>
+
+<h2 id="kurzfragen">Kurzfragen</h2>
+<div class="kurzfragen">
+  <div class="kurzfrage"><div class="q">Was unterscheidet Graph SLAM von EKF SLAM?</div><div class="reveal">EKF SLAM filtert und löst Online SLAM $p(x_t \mid z_{1:t}, u_{1:t}, x_0)$, also nur die aktuelle Pose. Graph SLAM glättet und löst Full SLAM $p(x_{1:t} \mid z_{1:t}, u_{1:t}, x_0)$ über alle Posen. Es stellt den Posterior als Graphen dar, der die Log-Likelihood der Daten beschreibt.</div></div>
+  <div class="kurzfrage"><div class="q">Was sind Knoten und Kanten im Graph SLAM?</div><div class="reveal">Knoten sind Posen. Kanten sind räumliche Einschränkungen zwischen zwei Knoten aus Bewegung (Odometrie) oder Messung (zum Beispiel Loop Closure), jeweils mit $\langle z_{ij}, \Omega_{ij}\rangle$.</div></div>
+  <div class="kurzfrage"><div class="q">Wie werden $\oplus$ und $\ominus$ in SE(n) implementiert?</div><div class="reveal">$\oplus$ ist die Multiplikation der homogenen Transformationsmatrizen $M = \begin{bmatrix} R & t \\ 0 & 1 \end{bmatrix}$. $\ominus$ ist die Multiplikation mit der inversen Matrix $M^{-1}$, die relative Pose ist $M_i^{-1}M_j$.</div></div>
+  <div class="kurzfrage"><div class="q">Wie hängen Informationsmatrix und Kovarianz zusammen, und was ist $\xi$?</div><div class="reveal">$\Omega = \Sigma^{-1}$ und $\xi = \Sigma^{-1}\mu$. $\Omega$ ist symmetrisch, positiv semidefinit und im SLAM dünn besetzt.</div></div>
+  <div class="kurzfrage"><div class="q">Wie lautet die Zielfunktion des Back-Ends?</div><div class="reveal">$x^* = \operatorname{argmin}_x F(x)$ mit $F(x) = \sum e_{ij}^T\Omega_{ij}e_{ij}$ und $e_{ij} = z_{ij}^{-1} \ominus (x_i^{-1} \oplus x_j)$.</div></div>
+  <div class="kurzfrage"><div class="q">Wie funktioniert die Low Drift Assumption?</div><div class="reveal">Posen mit niedriger euklidischer oder Mahalanobis-Distanz zur aktuellen Pose sind Kandidaten für Loop Closures. Die Transformation kommt aus Deskriptoren und Feature Matching (z. B. FPFH und RANSAC). Bei zu hoher Distanz wird die Loop Closure ausgeschlossen.</div></div>
+  <div class="kurzfrage"><div class="q">Wie lautet die Update-Regel des Gradient Descent, und was macht $\eta$?</div><div class="reveal">$\theta_{t+1} = \theta_t - \eta\nabla_\theta L(\theta_t)$. Die Lernrate $\eta$ bestimmt die Schrittweite. Zu klein ist langsam, zu groß divergiert.</div></div>
+  <div class="kurzfrage"><div class="q">Woraus ergibt sich der Fehler in der Pose Graph Optimierung?</div><div class="reveal">Aus redundanter Information im Graphen, etwa wenn eine Loop Closure eine andere Transformation misst als die Kette der Odometrie-Kanten.</div></div>
+</div>
+<p><a class="btn" href="../fragen.html#k6">Alle Fragen zu Kapitel 6 üben →</a></p>
+
+<div class="footer">Zusammenfassung von Foliensatz 6 (Schwaiger, Novotny). Folienangaben beziehen sich auf die Nummer in der Fußzeile. Formeln nach Grisetti et al. (»A tutorial on graph-based SLAM«), Thrun et al. (Probabilistic Robotics) und Solà et al. (»A micro Lie theory«) in eigener Schreibweise. Eigene Ergänzungen sind violett markiert.</div>
+</main>
+</div>
+<script src="../vendor/katex/katex.min.js"></script>
+<script src="../vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/viz/k6.js"></script>
+</body>
+</html>

@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K1 SLAM Grundlagen · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-page="skript" data-root="../" data-kapitel="1">
+<div class="page">
+<aside class="toc"></aside>
+<main>
+
+<div class="kicker">Kapitel 1 · Foliensatz 1</div>
+<h1>SLAM Grundlagen</h1>
+<p class="lead">Ein mobiler Roboter soll sich in einer Karte lokalisieren, die er erst während der Fahrt selbst erstellt. Dieses Kapitel ordnet SLAM in das Konzept eines autonomen Roboters ein, zeigt Anwendungen und erklärt, warum sich der Fehler in der mobilen Robotik aufintegriert. Danach folgen Notation, Online und Full SLAM, die zwei Grundannahmen, die Motion Models und die beiden Lösungsfamilien Filter-based und Graph-based SLAM.</p>
+<p>Literatur des Theorieblocks (F3) sind Probabilistic Robotics (Thrun, Burgard, Fox), Pattern Recognition and Machine Learning (Bishop) und Introduction to Autonomous Mobile Robots (Siegwart, Nourbakhsh). Die Inhaltsfolie F2 nennt zusätzlich einen Teil »Administratives (ILV &amp; LAB)«. Diese Folien sind im Foliensatz nicht enthalten.</p>
+
+<h2 id="einfuehrung">Einführung in SLAM <span class="folie">F5–F10</span></h2>
+<h3 id="hintergrund">Hintergrund <span class="folie">F5</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · SLAM</div>
+  <p>SLAM steht für <strong>Simultaneous Localisation and Mapping</strong>. Der Roboter erstellt eine Karte seiner Umgebung und schätzt gleichzeitig seine eigene Pose in dieser Karte.</p>
+</div>
+<ul>
+  <li>Die Lehrveranstaltung führt PRO weiter und bringt es mit MVSR und ROBL zusammen.</li>
+  <li>Sie ist eine Grundlagenvorlesung zu SLAM und gibt einen Überblick über das Themengebiet.</li>
+  <li>Sie gibt einen Ausblick auf Roboterregelung, die auf den erstellten Karten aufbaut.</li>
+  <li>Die Theorie wird praktisch umgesetzt.</li>
+</ul>
+
+<h3 id="autonom">Wiederholung · Autonomes Robotersystem <span class="folie">F6</span></h3>
+<p>F6 zeigt das Konzept eines autonomen mobilen Roboters nach Siegwart. Links liegt die Perception, rechts die Motion Control. Dazwischen schließt sich ein Kreis über die reale Umgebung.</p>
+<ol>
+  <li><strong>Sensing</strong> liefert Raw data an die <strong>Information Extraction and Interpretation</strong>.</li>
+  <li>Daraus entsteht ein Environment Model bzw. eine Local Map für <strong>Localization / Map Building</strong>. Dieser Block greift auf eine Knowledge Data Base zu.</li>
+  <li>Die »Position« und die Global Map gehen an <strong>Cognition / Path Planning</strong>, das zusätzlich Mission Commands bekommt.</li>
+  <li>Der geplante Path geht an die <strong>Path Execution</strong>. Sie schickt Actuator Commands an das <strong>Acting</strong>.</li>
+  <li>Das Acting wirkt auf das <strong>Real World Environment</strong>, das wieder gemessen wird.</li>
+</ol>
+<div data-viz="k1-autonom" data-title="Konzept eines autonomen mobilen Roboters" data-badge="Schaubild">Eigene Nachzeichnung des Konzepts von F6. Die Punkte laufen den Kreislauf von Sensing bis Acting ab. »Bekannte Inhalte« färbt die Blöcke nach den Lehrveranstaltungen von F10. »Wo sitzt SLAM?« hebt den Block hervor, um den es in dieser Lehrveranstaltung geht, und die Blöcke, die er braucht.</div>
+
+<h3 id="verhalten">Wiederholung · Roboterverhalten <span class="folie">F7</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Sensorbasierte Roboterregelung</div>
+  <p>Das Prinzip ist aus der Regelungstechnik bekannt. Die Stellgröße wird aus dem Feedback, also der Regelabweichung, erzeugt (Bild a). Auf Roboterverhalten übertragen ist der Roboter Regler und Teil der Strecke zugleich (Bild b).</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Kernaussagen zur sensorbasierten Roboterregelung <span class="anzahl">3</span> <span class="folie">F7</span></div>
+  <ol>
+    <li>Bekannt aus der Regelungstechnik. Die Stellgröße wird basierend auf Feedback bzw. Regelabweichung generiert (a).</li>
+    <li>Anwendung auf Roboterverhalten. Der Roboter ist Regler und Teil der Strecke (b).</li>
+    <li>Die Roboterumgebung ist Teil des Feedback-Loops. Aktoren interagieren mit der Umgebung des Roboters, Sensoren messen die Veränderung des Roboterzustands.</li>
+  </ol>
+</div>
+<table>
+  <thead><tr><th>Bild</th><th>Blöcke und Signale</th></tr></thead>
+  <tbody>
+    <tr><td>a Regelungstechnik</td><td>Command Signal → Summierstelle (+, Rückführung mit −) → Controller → Control Signal → Process → Output, Output zurück zur Summierstelle</td></tr>
+    <tr><td>b Roboterverhalten</td><td>Task → Perception, Mapping, Planning → Actions → Actuators → Robot's Environment → Sensors → Sensed Values → Perception, Mapping, Planning. Sensors, Perception/Mapping/Planning und Actuators bilden zusammen das Robot System.</td></tr>
+  </tbody>
+</table>
+<p>Die Bildunterschrift auf F7 fasst zusammen, dass Roboterkomponenten und Umfeld einen eigenen geschlossenen Regelkreis bilden.</p>
+<div data-viz="k1-regelkreis" data-title="Regelkreis a und Roboter im Regelkreis b" data-badge="Animation">Eigene Zeichnung nach F7. Schalte zwischen a und b um. Die Punkte zeigen den Signalfluss im geschlossenen Kreis. In b ist die Umgebung Teil des Kreises. Die Aktoren verändern sie, die Sensoren messen die Veränderung. »Entsprechung zu a« zeigt, welcher Teil des Roboters dem Regler und welcher der Strecke entspricht.</div>
+
+<h3 id="mapping">Wiederholung · Mapping und Lokalisierung <span class="folie">F8</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Mapping</div>
+  <p>Mapping erstellt eine Karte, die die Roboterumgebung repräsentiert. Basis sind Sensordaten, z. B. von 3D- oder 2D-Laserscannern, Tiefen-, IR- oder RGB-Kameras.</p>
+</div>
+<div class="box def">
+  <div class="box-title">Definition · Lokalisierung</div>
+  <p>Lokalisierung ist die Schätzung der aktuellen Roboterpose auf einer globalen Karte.</p>
+</div>
+<p>Mapping hängt stark mit der Lokalisierung zusammen. Die Abbildung auf F8 zeigt ein 3D-Mapping mit Laserscan, Tiefen- und Farbkamera in RTAB-MAP.</p>
+
+<h3 id="ros">Bekannte ROS Tools <span class="folie">F9</span></h3>
+<ul>
+  <li><strong>ROS Navigation</strong> implementiert Mapping, Lokalisierung und Trajektorieplanung. Parameter wie Footprint und Kinematik sind konfigurierbar.</li>
+  <li><strong>Roboterspezifische Implementierungen</strong> haben Parameter, die auf einen bestimmten Roboter abgestimmt sind, z. B. <code>turtlebot3_slam</code>. Die Abbildung zeigt Turtlebot3 Mapping.</li>
+</ul>
+
+<h3 id="bekannt">Bekannte Inhalte <span class="folie">F10</span></h3>
+<p>F10 ordnet die Blöcke aus F6 den bisherigen Lehrveranstaltungen zu. Die Visualisierung oben zeigt das mit »Bekannte Inhalte«.</p>
+<table>
+  <thead><tr><th>Block aus F6</th><th>Lehrveranstaltung laut F10</th></tr></thead>
+  <tbody>
+    <tr><td>Localization / Map Building</td><td>PROB · MRE 2</td></tr>
+    <tr><td>Information Extraction and Interpretation</td><td>PROB · MRE 2</td></tr>
+    <tr><td>Sensing</td><td>MVSR · MRE 2</td></tr>
+    <tr><td>Cognition, Path Execution, Acting (Motion Control)</td><td>BMR 5 · MSROB</td></tr>
+  </tbody>
+</table>
+
+<h2 id="anwendungen">SLAM Anwendungen <span class="folie">F12–F15</span></h2>
+<div class="box merk">
+  <div class="box-title">Einsatzumgebungen für SLAM <span class="anzahl">3</span> <span class="folie">F12–F14</span></div>
+  <ol>
+    <li>Vorab bekannte Umgebungen (Industrie 4.0, digitaler Zwilling)</li>
+    <li>Sich ändernde Umgebungen (Servicerobotik)</li>
+    <li>Unkooperative bzw. unbekannte Umgebungen (Search and Rescue)</li>
+  </ol>
+</div>
+
+<h3 id="bekannte-umgebung">Robotereinsatz in vorab bekannten Umgebungen <span class="folie">F12</span></h3>
+<p>Der Ansatz der Industrie 4.0 ist die virtuelle Inbetriebnahme anhand eines digitalen Zwillings. Die vollständige Karte stammt dann aus dem digitalen Zwilling. Die Abbildung zeigt den digitalen Zwilling eines Industrieroboters in Gazebo.</p>
+<div class="box merk">
+  <div class="box-title">Probleme des Ansatzes mit digitalem Zwilling <span class="anzahl">3</span> <span class="folie">F12</span></div>
+  <ol>
+    <li>Ist ein digitaler Zwilling vorhanden?</li>
+    <li>Ist der digitale Zwilling akkurat? (Sim-to-Real-Gap)</li>
+    <li>Ist die Simulation aktuell? (Aktuell halten ist teuer.)</li>
+  </ol>
+</div>
+
+<h3 id="aendernde-umgebung">Sich ändernde Umgebungen <span class="folie">F13</span></h3>
+<p>In der Servicerobotik gibt es weniger Annahmen über das Einsatzgebiet als in der Industrierobotik. Karten ändern sich, z. B. durch verstellte Möbel. Beispiele sind ein Coffee-Bot und Staubsaugerroboter. Die Abbildung zeigt Nvblox Mapping in einem Industrie-Setting.</p>
+<div class="box merk">
+  <div class="box-title">Wichtige Unterscheidung</div>
+  <p><strong>Sich ändernde Umgebungen sind nicht dasselbe wie dynamische Umgebungen.</strong> F13 kündigt an, dass das später bei den Annahmen (F28) wichtig wird.</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Sich ändernd oder dynamisch</div>
+  <p>Eine sich ändernde Umgebung ist zwischen zwei Fahrten anders, etwa weil ein Sessel verschoben wurde. Während einer Fahrt bleibt sie aber still. Eine dynamische Umgebung bewegt sich während der Messungen, etwa durch gehende Menschen. Nur die zweite verletzt direkt die Static World Assumption von F28.</p>
+</div>
+
+<h3 id="unbekannte-umgebung">Unkooperative und unbekannte Umgebungen <span class="folie">F14</span></h3>
+<p>Ziel bei Search and Rescue ist eine Karte für Rettungskräfte. Die Umgebungen sind teilweise unbekannt oder zerstört. Evaluiert wird unter »realitätsnahen« Bedingungen.</p>
+<div class="box merk">
+  <div class="box-title">Wettbewerbe zur Evaluierung von Search and Rescue <span class="anzahl">3</span> <span class="folie">F14</span></div>
+  <ol>
+    <li>DARPA Subterranean Challenge</li>
+    <li>Austrian Alpine Robotic Trials</li>
+    <li>ENRICH Robotics Hackathon</li>
+  </ol>
+</div>
+<p>Die Folie schreibt »Subterrainian«. Der Wettbewerb heißt DARPA Subterranean Challenge.</p>
+
+<h3 id="fhtw">Beispielapplikationen der FHTW <span class="folie">F15</span></h3>
+<table>
+  <thead><tr><th>Anwendung</th><th>Roboter und Ort</th><th>Karte auf F15</th></tr></thead>
+  <tbody>
+    <tr><td>a Industrial Manipulation</td><td>MiR100 mobile Basis in der Technikum Digital Factory</td><td>2D-Karte, Maßstab 25 m</td></tr>
+    <tr><td>b Search and Rescue</td><td>Search-and-Rescue-Roboter Sieglinde im AKW Zwentendorf</td><td>3D-Punktwolke nach Höhe eingefärbt (0 bis 4,5 m), Maßstab 25 m</td></tr>
+    <tr><td>c Urban Logistics</td><td>Logistikroboter ODIN am FHTW Campus</td><td>3D-Punktwolke, Maßstab 25 m</td></tr>
+  </tbody>
+</table>
+
+<h2 id="problematik">SLAM Problematik <span class="folie">F17–F24</span></h2>
+<h3 id="notation">Notation <span class="folie">F17</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Pose, Control und Messung</div>
+  $$x_t = [x,\ y,\ \theta], \qquad u_t = [v_t,\ \omega_t]$$
+  $$z_t = [l_x,\ l_y,\ l_s] \quad\text{bzw.}\quad z_t = [l_r,\ l_b,\ l_s]$$
+  <ul class="symbole">
+    <li>$x, y$ Roboterposition in m, $\theta$ Roboterorientierung um $z$ in rad, alles in Weltkoordinaten</li>
+    <li>$v_t$ lineare Geschwindigkeit in m/s, $\omega_t$ angulare Geschwindigkeit in rad/s</li>
+    <li>$l_x, l_y$ Landmarkenposition in Weltkoordinaten in m, $l_s$ Landmarkensignatur</li>
+    <li>$l_r, l_b$ Landmarkenposition relativ zum Roboter in Polarkoordinaten, Range $l_r$ in m und Bearing $l_b$ in rad</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · $z_t$ ist zweimal definiert</div>
+  <p>F17 definiert $z_t$ einmal mit Weltkoordinaten $[l_x, l_y, l_s]$ und einmal mit Polarkoordinaten $[l_r, l_b, l_s]$ relativ zum Roboter. Gemeint sind zwei Darstellungen derselben Landmarkenmessung. Ein Sensor wie ein Laserscanner misst direkt Range und Bearing. Die Weltkoordinaten erhält man erst mit der Roboterpose. In Probabilistic Robotics ist $z_t^i = (r_t^i, \phi_t^i, s_t^i)^T$ immer die Polarform. Ab Kapitel 3 wird auch hier so gerechnet.</p>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Umrechnung Welt ↔ Polar (eigene Ergänzung)</div>
+  $$l_r = \sqrt{(l_x - x)^2 + (l_y - y)^2}, \qquad l_b = \operatorname{atan2}(l_y - y,\ l_x - x) - \theta$$
+  $$l_x = x + l_r\cos(l_b + \theta), \qquad l_y = y + l_r\sin(l_b + \theta)$$
+  <ul class="symbole">
+    <li>$(x, y, \theta)$ Roboterpose, $\operatorname{atan2}$ Winkel des Differenzvektors in Weltkoordinaten mit richtigem Quadranten</li>
+    <li>$l_b$ wird auf $(-180°, 180°]$ normiert. Positiv heißt links von der Blickrichtung.</li>
+  </ul>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Landmarke von Welt- in Polarkoordinaten (eigenes Beispiel)</div>
+  <p>Gegeben: Roboterpose $x_t = (2;\ 1;\ 90°)$, Landmarke in Weltkoordinaten $(l_x, l_y) = (-2;\ 4)$. Hilfswert $\arctan(3/4) = 36{,}87°$.</p>
+  <ol>
+    <li>Differenzvektor $\Delta = (-2 - 2;\ 4 - 1) = (-4;\ 3)$.</li>
+    <li>Range $l_r = \sqrt{16 + 9} = 5\,$m.</li>
+    <li>Winkel in Weltkoordinaten. $\Delta x &lt; 0$ und $\Delta y &gt; 0$, also zweiter Quadrant. $\operatorname{atan2}(3, -4) = 180° - 36{,}87° = 143{,}13°$.</li>
+    <li>Bearing $l_b = 143{,}13° - 90° = 53{,}13°$.</li>
+  </ol>
+  <p>Die Landmarke liegt 5 m entfernt und 53,13° links von der Blickrichtung. Kontrolle mit der Rückrichtung: $2 + 5\cos 143{,}13° = 2 - 4 = -2$ und $1 + 5\sin 143{,}13° = 1 + 3 = 4$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Landmarke von Polar- in Weltkoordinaten (eigenes Beispiel)</div>
+  <p>Gegeben: Roboterpose $x_t = (1;\ 2;\ 30°)$, Messung $(l_r, l_b, l_s) = (4\,\text{m};\ 60°;\ 7)$.</p>
+  <ol>
+    <li>Winkel in Weltkoordinaten $l_b + \theta = 60° + 30° = 90°$.</li>
+    <li>$l_x = 1 + 4\cos 90° = 1$ und $l_y = 2 + 4\sin 90° = 6$.</li>
+  </ol>
+  <p>Die Landmarke hat die Weltkoordinaten $(1;\ 6)$ und die Signatur $l_s = 7$. Die Signatur ändert sich bei der Umrechnung nicht.</p>
+</div>
+
+<h3 id="schwierigkeiten1">Schwierigkeiten mobiler Robotik 1 <span class="folie">F18</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die vorgestellten Algorithmen arbeiten <strong>zeit-diskret</strong>. Die folgenden Werte gibt es zu jedem Zeitpunkt $t$.</p>
+<div class="box merk">
+  <div class="box-title">Zeit-diskrete Größen <span class="anzahl">4</span> <span class="folie">F18</span></div>
+  <ol>
+    <li><strong>State</strong> $x_t$ bzw. $\mu_x$ beschreibt den Roboterzustand.</li>
+    <li><strong>Measurement (Observation)</strong> $z_t$ sind die vom Roboter wahrgenommenen Größen.</li>
+    <li><strong>Control</strong> $u_t$ ist die Stellgröße des Roboters (Geschwindigkeitsvektor).</li>
+    <li><strong>State-Transition</strong> $p(x_t \mid u_t, x_{t-1})$ ist der Übergang von einem State-Control-Paar zum Folgezustand.</li>
+  </ol>
+</div>
+<p>Die Abbildung zeigt die Online-Lokalisierung mit einem Filter als Kreislauf. Das Control Signal $u_t = [v_t, \omega_t]$ geht in die Schätzung der Zustandsänderung. Sie führt vom State $x_t = [x, y, \theta]$ zum Next State $x_{t+1}$. Das Measurement $[l_1, l_2, \dots, l_n]$ korrigiert die Zustandsänderung. Als Fehlerquelle ist das <strong>Transition Model</strong> markiert. Die Folie endet mit der Frage, was Fehler verursacht.</p>
+
+<h3 id="schwierigkeiten2">Schwierigkeiten mobiler Robotik 2 <span class="folie">F19</span><span class="pruef">★ Prüfung</span></h3>
+<p>In der mobilen Robotik integriert sich der Fehler des Roboterzustands zeitdiskret auf. Jede neue Schätzung baut auf der vorherigen auf.</p>
+<table>
+  <thead><tr><th></th><th>Mobile Robotik</th><th>Industrierobotik</th></tr></thead>
+  <tbody>
+    <tr><td>Zustandsschätzung</td><td>aus der vorherigen Schätzung plus Bewegung</td><td>mittels Absolutencoder</td></tr>
+    <tr><td>Fehler</td><td>integriert sich mit der Zeit auf</td><td>unabhängig von vorherigen Zeitpunkten</td></tr>
+    <tr><td>Ground Truth</td><td>gibt es nicht mehr, sobald sich der Roboter einmal bewegt hat</td><td>Gelenkstellung ist jederzeit direkt messbar</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Kernaussage F19</div>
+  <p>In mobiler Robotik gibt es <strong>keinen Ground Truth mehr, sobald sich der Roboter einmal bewegt hat</strong>.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Tippfehler auf F19</div>
+  <p>F19 schreibt »Roboterzustand besitzt sich (zeitdiskret) aufintegrierenden Fehler«. Gemeint ist, dass der Roboterzustand einen Fehler besitzt, der sich zeitdiskret aufintegriert.</p>
+</div>
+<p>Die Visualisierung <a href="#loopclosure">Drift und Loop Closure</a> weiter unten vergleicht beide Fälle. Mit »Absolutencoder« bleibt der Fehler klein und konstant, mit Odometrie wächst er.</p>
+
+<h3 id="schwierigkeiten3">Schwierigkeiten mobiler Robotik 3 <span class="folie">F20</span></h3>
+<p>Motion Models driften. Der Fehler der Zustandsschätzung integriert sich mit der Zeit auf. Probabilistic Robotics nutzt deshalb Wahrscheinlichkeiten und Unsicherheiten der wahrgenommenen Größen für das Reasoning.</p>
+<div class="box merk">
+  <div class="box-title">Bausteine einer Lösung dieser Problematik <span class="anzahl">3</span> <span class="folie">F20</span></div>
+  <ol>
+    <li>Motion-Model $p(x_t \mid u_t, x_{t-1})$ (BMR5)</li>
+    <li>Sensor-Model (MRE2)</li>
+    <li>Filter mit Prediction ↔ Update (MRE2 und MRE3)</li>
+  </ol>
+</div>
+
+<h3 id="huhn-ei">Chicken and Egg = SLAM <span class="folie">F21</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Aufgabe</th><th>Definition</th><th>benötigt</th></tr></thead>
+  <tbody>
+    <tr><td>Lokalisierung</td><td>Schätzung der Roboterpose in einer bekannten Karte</td><td>Karte</td></tr>
+    <tr><td>Posenbasiertes Mapping</td><td>Fusionierung mehrerer (redundanter) Messungen zu einer Karte</td><td>Roboterpose</td></tr>
+  </tbody>
+</table>
+<div class="box def">
+  <div class="box-title">Definition · Chicken and Egg Problem</div>
+  <p>Bei SLAM sind <strong>weder Karte noch Pose vorhanden</strong>. Lokalisierung braucht die Karte, Mapping braucht die Pose. Wo fängt man also an?</p>
+</div>
+<p>Die Abbildung auf F21 stammt aus Probabilistic Robotics und zeigt Occupancy Grid Mapping. Oben sind Laserscans nur mit den Odometrie-Posen eingetragen. Die Wände sind verschmiert und mehrfach vorhanden. Unten ist die Karte mit korrigierten Posen sauber.</p>
+
+<h3 id="loesung">Lösung? <span class="folie">F22</span></h3>
+<p>Der Lösungsansatz baut direkt auf PRO auf.</p>
+<ul>
+  <li>Die Karte wird mit in den State aufgenommen.</li>
+  <li>Geschätzt wird die A-Posteriori-Verteilung über aktuelle Pose und Karte.</li>
+</ul>
+<p>Die Folie fragt, ob das so einfach funktioniert. Die Antwort geben die Lösungsansätze ab F26 und die späteren Kapitel.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Überschrift von F22</div>
+  <p>F22 trägt die Überschrift »Einführung in SLAM - Lösung?«, obwohl sie mitten im Abschnitt SLAM Problematik steht. Inhaltlich gehört sie zur Problematik und leitet zu den Lösungsansätzen über.</p>
+</div>
+
+<h3 id="sowhat">So What <span class="folie">F23–F24</span></h3>
+<p>SLAM ist der letzte Schritt zu einem kompletten autonomen Robotersystem. Die Problematik ist stark mit PRO und MVSR verwandt. Die Inhalte liegen deshalb nicht nur in der Algorithmik, sondern in der allgemeinen Datenverarbeitung.</p>
+<div class="box merk">
+  <div class="box-title">Wichtige SLAM-Aspekte <span class="anzahl">4</span> <span class="folie">F23</span></div>
+  <ol>
+    <li>Landmarkenerkennung (Feature Extraction)</li>
+    <li>Korrespondenz (Feature Matching)</li>
+    <li>Fusionierung redundanter Informationen (Occupancy Grid Mapping)</li>
+    <li>Verarbeitungsgeschwindigkeit (!)</li>
+  </ol>
+</div>
+<p>Vorgehen in der Lehrveranstaltung laut F24.</p>
+<ul>
+  <li>Anwendungsorientierte Wiederholung von Probabilistic Robotics, Formel bzw. Algorithmus → Code</li>
+  <li>Landmarkenerkennung und Kartenrepräsentation</li>
+  <li>Erweiterung auf Filter-basiertes SLAM (EKF BK)</li>
+  <li>Multiple Hypothesis Tracking (EKF UK)</li>
+  <li>GraphSLAM und aktuelle SLAM-Implementierungen</li>
+</ul>
+
+<h2 id="loesungsansaetze">SLAM Lösungsansätze <span class="folie">F26–F36</span></h2>
+<h3 id="definitionen">Online SLAM und Full SLAM <span class="folie">F26</span></h3>
+<div class="box merk">
+  <div class="box-title">Online SLAM <span class="anzahl">3</span> <span class="folie">F26</span></div>
+  <ol>
+    <li>Schätzung der Karte</li>
+    <li>Schätzung der A-Posteriori-Verteilung über die aktuelle Pose</li>
+    <li>Keine Korrektur vorhergehender Posen</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Full SLAM <span class="anzahl">4</span> <span class="folie">F26</span></div>
+  <ol>
+    <li>Schätzung der Karte</li>
+    <li>Schätzung der A-Posteriori-Verteilung über die aktuelle und alle vergangenen Posen</li>
+    <li>Rekursive Korrektur vorhergehender Posen</li>
+    <li>Die Berechnung der A-Posteriori-Verteilung über alle vergangenen Posen ist erst durch aktuelle Verfahren der linearen Algebra möglich.</li>
+  </ol>
+</div>
+
+<h3 id="online-full">Online vs. Full SLAM als graphisches Modell <span class="folie">F27</span><span class="pruef">★ Prüfung</span></h3>
+<p>F27 zeigt beide Varianten als graphisches Modell aus Probabilistic Robotics. Die Knoten sind die Posen $x_{t-1}, x_t, x_{t+1}$, die Controls $u_{t-1}, u_t, u_{t+1}$, die Messungen $z_{t-1}, z_t, z_{t+1}$ und die Karte $m$. Pfeile führen von $x_{t-1}$ nach $x_t$ nach $x_{t+1}$, von jedem $u$ zur zugehörigen Pose, von jeder Pose zur zugehörigen Messung und von $m$ zu allen Messungen. Grau hinterlegt sind die geschätzten Variablen.</p>
+<table>
+  <thead><tr><th></th><th>Online SLAM</th><th>Full SLAM</th></tr></thead>
+  <tbody>
+    <tr><td>Hinterlegt in F27</td><td>nur die aktuelle Pose $x_{t+1}$ und $m$</td><td>alle Posen $x_{t-1}, x_t, x_{t+1}$ und $m$</td></tr>
+    <tr><td>Geschätzte Posen</td><td>nur die aktuelle</td><td>aktuelle und alle vergangenen</td></tr>
+    <tr><td>Vergangene Posen</td><td>werden nicht korrigiert</td><td>werden rekursiv korrigiert</td></tr>
+    <tr><td>Bekannt (gegeben)</td><td colspan="2">alle Controls $u$ und alle Messungen $z$</td></tr>
+  </tbody>
+</table>
+<div class="box formel">
+  <div class="box-title">Formel · Online und Full SLAM nach Probabilistic Robotics (eigene Ergänzung)</div>
+  $$\text{Online SLAM:}\quad p(x_t,\ m \mid z_{1:t},\ u_{1:t})$$
+  $$\text{Full SLAM:}\quad p(x_{1:t},\ m \mid z_{1:t},\ u_{1:t})$$
+  $$p(x_t, m \mid z_{1:t}, u_{1:t}) = \int\!\!\int\cdots\int p(x_{1:t}, m \mid z_{1:t}, u_{1:t})\, dx_1\, dx_2 \cdots dx_{t-1}$$
+  <ul class="symbole">
+    <li>$x_{1:t}$ alle Posen von 1 bis $t$, $m$ Karte</li>
+    <li>$z_{1:t}$, $u_{1:t}$ alle Messungen und Controls bis $t$</li>
+    <li>Online SLAM entsteht aus Full SLAM, indem die vergangenen Posen herausintegriert werden.</li>
+  </ul>
+</div>
+<div data-viz="k1-graphmodell" data-title="Online vs. Full SLAM als graphisches Modell">Eigene Zeichnung nach F27. Farbig sind die Variablen, die geschätzt werden. Graue Knoten sind gegeben. Schalte zwischen Online und Full SLAM um und ändere die Anzahl der Zeitschritte und der Landmarken. Das Readout zählt die geschätzten Zahlenwerte mit 3 Werten je Pose $(x, y, \theta)$ und 3 Werten je Landmarke $(x_n, y_n, s_n)$ wie auf F32.</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Anzahl geschätzter Werte (eigenes Beispiel)</div>
+  <p>Gegeben: $T = 100$ Zeitschritte mit Posen $x_1, \dots, x_{100}$ und $N = 10$ Landmarken im Format $l_n = (x_n, y_n, s_n)$.</p>
+  <ol>
+    <li>Karte $m$ mit $3N = 3\cdot 10 = 30$ Werten.</li>
+    <li>Online SLAM schätzt nur die aktuelle Pose. $3 + 30 = 33$ Werte.</li>
+    <li>Full SLAM schätzt alle Posen. $3T + 3N = 300 + 30 = 330$ Werte.</li>
+  </ol>
+  <p>Beim Online SLAM bleibt die Größe über die Zeit gleich, solange keine neuen Landmarken dazukommen. Beim Full SLAM wächst sie mit jedem Zeitschritt um 3.</p>
+</div>
+
+<h3 id="annahmen">Annahmen <span class="folie">F28</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Annahmen der SLAM-Lösungsansätze <span class="anzahl">2</span> <span class="folie">F28</span></div>
+  <ol>
+    <li>Static World Assumption. Vorhergehende Messungen zu allen Zeitpunkten sind voneinander unabhängig, $p(z_t \mid z_1, \dots, z_{t-1}, m) = p(z_t \mid m)$.</li>
+    <li>Markov Assumption. Zukünftige Zustände sind lediglich vom aktuellen Zustand abhängig, $P(x_t \mid x_{t-1}, x_{t-2}, \dots, x_1) = P(x_t \mid x_{t-1})$.</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Static World Assumption</div>
+  $$p(z_t \mid z_1, \dots, z_{t-1}, m) = p(z_t \mid m)$$
+  <ul class="symbole">
+    <li>$z_t$ Messung zum Zeitpunkt $t$, $m$ Karte</li>
+    <li>Die Annahme gilt in statischen Roboterumgebungen.</li>
+    <li>Dynamische Szenen sind erst durch Semantic SLAM lösbar (siehe F36).</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Unabhängigkeit gilt nur gegeben die Karte</div>
+  <p>F28 sagt, vorhergehende Messungen seien »voneinander unabhängig«. Messungen derselben Umgebung sind aber stark voneinander abhängig. Sonst könnte man aus ihnen gar keine Karte bauen. Gemeint ist <strong>bedingte Unabhängigkeit gegeben die Karte</strong>. Kennt man $m$ (und die Pose), bringen frühere Messungen keine zusätzliche Information über $z_t$. In Probabilistic Robotics steht zusätzlich die Pose in der Bedingung, $p(z_t \mid x_{0:t}, z_{1:t-1}, u_{1:t}, m) = p(z_t \mid x_t, m)$. Die Folienformel lässt $x_t$ weg.</p>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Markov Assumption</div>
+  $$P(x_t \mid x_{t-1}, x_{t-2}, \dots, x_1) = P(x_t \mid x_{t-1})$$
+  <ul class="symbole">
+    <li>$x_t$ Zustand zum Zeitpunkt $t$</li>
+    <li>Der aktuelle Zustand fasst die ganze Vergangenheit zusammen.</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Markov Assumption ohne Control</div>
+  <p>F28 schreibt die Markov Assumption ohne Control $u$. In Probabilistic Robotics hängt der Zustandsübergang auch vom Control ab, $p(x_t \mid x_{0:t-1}, z_{1:t-1}, u_{1:t}) = p(x_t \mid x_{t-1}, u_t)$. Genau das ist das Motion Model $p(x_t \mid u_t, x_{t-1})$ von F18 und F29.</p>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Wozu die Annahmen?</div>
+  <p>Ohne die beiden Annahmen müsste der Filter für jede neue Schätzung die ganze Vergangenheit betrachten. Mit ihnen genügt der letzte Zustand, das aktuelle Control und die aktuelle Messung. Erst das macht rekursive Filter wie den Bayes Filter und den EKF aus Kapitel 3 möglich.</p>
+</div>
+
+<h3 id="motion-models">Wiederholung · Motion Models <span class="folie">F29–F30</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Motion Model</div>
+  <p>Das Motion Model ist die Wahrscheinlichkeit des Zustandsübergangs $p(x_t \mid u_t, x_{t-1})$. Es basiert auf der Kinematik des Roboters. Eine vereinfachte Kinematik entsteht durch Linearisierung des Übergangs.</p>
+</div>
+<p>Beide Folien zeigen einen differentiell angetriebenen Roboter mit Control $u_t = [v_t, \omega_t]$ und State $x_t = [x, y, \theta]$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Linearisierte Kinematik <span class="folie">F29</span></div>
+  $$\begin{aligned} x_t &= x_{t-1} + v\cdot\cos(\theta_{t-1})\cdot\Delta t \\ y_t &= y_{t-1} + v\cdot\sin(\theta_{t-1})\cdot\Delta t \\ \theta_t &= \theta_{t-1} + \omega\cdot\Delta t \end{aligned}$$
+  <ul class="symbole">
+    <li>$v$ lineare Geschwindigkeit in m/s, $\omega$ angulare Geschwindigkeit in rad/s</li>
+    <li>$\Delta t$ Zeitschritt in s, $\theta_{t-1}$ Orientierung vor dem Schritt</li>
+  </ul>
+  <p>Der Roboter fährt eine gerade Strecke $v\Delta t$ in der alten Blickrichtung $\theta_{t-1}$ und dreht sich danach um $\omega\Delta t$.</p>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Nicht-linearisiertes Motion Model <span class="folie">F30</span></div>
+  $$\begin{aligned} x_t &= x_{t-1} - \frac{v}{\omega}\sin\theta + \frac{v}{\omega}\sin(\theta + \omega\Delta t) \\ y_t &= y_{t-1} + \frac{v}{\omega}\cos\theta - \frac{v}{\omega}\cos(\theta + \omega\Delta t) \\ \theta_t &= \theta_{t-1} + \omega\Delta t \end{aligned}$$
+  <ul class="symbole">
+    <li>$\theta = \theta_{t-1}$ Orientierung vor dem Schritt</li>
+    <li>$\frac{v}{\omega}$ Radius des Kreisbogens in m</li>
+  </ul>
+  <p>Bei konstantem $v$ und $\omega$ fährt der Roboter einen Kreisbogen mit Radius $\frac{v}{\omega}$ um den Momentanpol. Die Formel gilt nur für $\omega \neq 0$. Für $\omega \to 0$ geht sie in die gerade Fahrt von F29 über.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Schreibweise auf F29 und F30</div>
+  <ul>
+    <li>F30 schreibt in der ersten Zeile »$x_{t-1} + -\frac{v}{\omega}\sin\theta$«. Das doppelte Vorzeichen bedeutet einfach Minus.</li>
+    <li>In der zweiten Zeile auf F30 steht im letzten Bruch $\frac{v}{w}$ statt $\frac{v}{\omega}$. Gemeint ist $\omega$.</li>
+    <li>$\theta$ ohne Index auf F30 meint $\theta_{t-1}$.</li>
+    <li>Die Abbildungen beschriften die Geschwindigkeiten mit $v_{t-1}$ und $\omega_{t-1}$, die Formeln und F17 mit $v$, $\omega$ bzw. $u_t = [v_t, \omega_t]$. In Probabilistic Robotics wirkt $u_t$ im Intervall $(t-1, t]$.</li>
+    <li>Die gestrichelte Bahn in der Abbildung auf F30 ist wellenförmig gezeichnet. Das Modell selbst ergibt bei konstantem $v$ und $\omega$ einen Kreisbogen.</li>
+  </ul>
+</div>
+<div data-viz="k1-motion" data-title="Linearisiertes und nicht-linearisiertes Motion Model">Blau ist die linearisierte Kinematik von F29, rot das Velocity-Modell von F30. Ziehe den Startpunkt oder stelle $v$, $\omega$, $\Delta t$ und die Startorientierung ein. Bei kleinem $\omega\Delta t$ liegen die Endpunkte nahe beieinander. Bei großen Drehungen weicht die Gerade stark vom Bogen ab. Mit »Teilschritte« wird F29 mehrmals mit $\Delta t/n$ angewendet (eigene Ergänzung). Dann nähert sich der blaue Pfad dem Bogen an.</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Ein Schritt mit beiden Modellen (eigenes Beispiel)</div>
+  <p>Gegeben: $x_{t-1} = (2;\ 1;\ 90°)$, $v = \frac{\pi}{2}\,$m/s, $\omega = \frac{\pi}{2}\,$rad/s, $\Delta t = 1\,$s. Damit ist $\frac{v}{\omega} = 1\,$m und $\omega\Delta t = 90°$. Hilfswert $\frac{\pi}{2} \approx 1{,}571$.</p>
+  <ol>
+    <li>Linearisiert (F29). $x_t = 2 + 1{,}571\cdot\cos 90°\cdot 1 = 2$, $y_t = 1 + 1{,}571\cdot\sin 90°\cdot 1 = 2{,}571$, $\theta_t = 90° + 90° = 180°$.</li>
+    <li>Nicht-linearisiert (F30). $\theta + \omega\Delta t = 180°$.
+      $$x_t = 2 - 1\cdot\sin 90° + 1\cdot\sin 180° = 2 - 1 + 0 = 1$$
+      $$y_t = 1 + 1\cdot\cos 90° - 1\cdot\cos 180° = 1 + 0 + 1 = 2$$
+      $\theta_t = 180°$.</li>
+  </ol>
+  <p>Beide Modelle liefern dieselbe Orientierung. Die Position unterscheidet sich um $\sqrt{1^2 + 0{,}571^2} \approx 1{,}15\,$m, weil der Roboter in Wirklichkeit einen Viertelkreis mit Radius 1 m fährt und nicht geradeaus.</p>
+</div>
+
+<h3 id="banane">Wiederholung · Motion Models 3 <span class="folie">F31</span><span class="pruef">★ Prüfung</span></h3>
+<p>F31 zeigt A-Posteriori-Verteilungen nach zwei verschiedenen Trajektorien aus Probabilistic Robotics. In (a) fährt der Roboter geradeaus, in (b) eine Treppenstufen-Trajektorie mit mehreren 90°-Kurven. Am Ende ist die Verteilung der Pose jeweils <strong>bananenförmig gekrümmt</strong> und nicht elliptisch.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Warum eine Banane?</div>
+  <p>Ein kleiner Fehler im Winkel dreht den restlichen Weg um den Startpunkt. Punkte mit gleich langer Fahrt, aber anderem Winkel, liegen auf einem Kreisbogen. Der Fehler in der Strecke zieht die Verteilung entlang der Fahrtrichtung. Zusammen ergibt das eine gekrümmte Verteilung. Eine Gauß-Verteilung ist immer elliptisch und kann sie nur näherungsweise beschreiben. Deshalb braucht der EKF in Kapitel 3 eine Linearisierung. Bei großer Unsicherheit wird diese ungenau.</p>
+</div>
+<div data-viz="k1-banane" data-title="A-Posteriori-Verteilung nach zwei Trajektorien">Eigene Simulation nach dem Prinzip von F31. Jeder Punkt ist eine mögliche Endpose. Bei jedem Schritt kommt zufälliges Rauschen auf Strecke und Winkel. Wähle Trajektorie a oder b und erhöhe das Winkelrauschen. Die Wolke krümmt sich zur Banane. Die gestrichelte Ellipse ist die beste Gauß-Näherung mit 2σ. Der Mittelwert (Kreuz) liegt bei starker Krümmung neben der Wolke.</div>
+
+<h3 id="filter-slam">Filter-based SLAM <span class="folie">F32</span><span class="pruef">★ Prüfung</span></h3>
+<ul>
+  <li>Filter-based SLAM erweitert die aus MRE2 bekannte (EK-)filterbasierte Lokalisierung.</li>
+  <li>Die Positionen der Landmarken werden mit in den State aufgenommen.</li>
+</ul>
+<div class="box formel">
+  <div class="box-title">Formel · Format einer Landmarke</div>
+  $$l_n = (x_n,\ y_n,\ s_n)$$
+  <ul class="symbole">
+    <li>$x_n$ Position in $x$, $y_n$ Position in $y$</li>
+    <li>$s_n$ Landmarkensignatur</li>
+  </ul>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · State des Filter-based SLAM (eigene Ergänzung)</div>
+  $$y_t = (x,\ y,\ \theta,\ x_1,\ y_1,\ s_1,\ \dots,\ x_N,\ y_N,\ s_N)^T, \qquad \dim y_t = 3 + 3N$$
+  <ul class="symbole">
+    <li>$N$ Anzahl der Landmarken im State</li>
+    <li>Die Kovarianz ist $(3 + 3N) \times (3 + 3N)$ groß.</li>
+  </ul>
+  <p>Kapitel 3 verwendet genau diesen kombinierten State im EKF-SLAM.</p>
+</div>
+<p>Die Abbildung auf F32 zeigt EKF-SLAM aus Probabilistic Robotics in vier Stadien. Die Unsicherheitsellipsen der Roboterpose (grau) wachsen während der Fahrt. Die Ellipsen der Landmarken (hellgrau) übernehmen die Unsicherheit der Pose, bei der sie zuerst gesehen wurden.</p>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Größe von State und Kovarianz (eigenes Beispiel)</div>
+  <p>Gegeben: Filter-based SLAM mit $N = 4$ Landmarken im Format $l_n = (x_n, y_n, s_n)$. Danach werden 2 neue Landmarken gesehen.</p>
+  <ol>
+    <li>Vorher $\dim y_t = 3 + 3\cdot 4 = 15$. Die Kovarianz hat $15^2 = 225$ Einträge.</li>
+    <li>Nachher $\dim y_t = 3 + 3\cdot 6 = 21$. Die Kovarianz hat $21^2 = 441$ Einträge.</li>
+  </ol>
+  <p>Der State wächst linear mit $N$, die Kovarianz quadratisch.</p>
+</div>
+
+<h3 id="graph-slam">Graph-based SLAM <span class="folie">F33</span></h3>
+<p>Graph-based SLAM repräsentiert das SLAM-Problem als Netzwerk (Graph) aus Knoten (Nodes) und Verbindungen (Edges). Die Abbildung zeigt den Graphen als Netzwerk aus Federn. Rote Federn verbinden geschätzte Roboterposen und Landmarken. Die Dicke steht für die Stärke der Korrelation.</p>
+<div class="box merk">
+  <div class="box-title">Bestandteile von Graph-based SLAM <span class="anzahl">4</span> <span class="folie">F33</span></div>
+  <ol>
+    <li>Nodes → Roboter- und Landmarkenposen</li>
+    <li>Edges → Repräsentationen von Odometrie oder Messungen</li>
+    <li>Graph Construction → Erstellung des Graphen basierend auf Sensordaten</li>
+    <li>Graph Optimisation → Finden der wahrscheinlichsten Graph-Konfiguration</li>
+  </ol>
+</div>
+
+<h3 id="graph-eigenschaften">Graph-based SLAM Eigenschaften <span class="folie">F34</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Eigenschaften von Graph-based SLAM <span class="anzahl">2</span> <span class="folie">F34</span></div>
+  <ol>
+    <li>Graph Optimisation hat einen hohen Rechenaufwand (hochdimensionales Error-Minimierungsproblem).</li>
+    <li>Loop Closure. Bereits bekannte Posen werden »wiedererkannt«. Schleifen im gefahrenen Pfad werden bei der Optimierung mit in Betracht gezogen.</li>
+  </ol>
+</div>
+<p>Die Abbildung zeigt eine Karte vor und nach der Graph-Optimierung. Vorher sind die Gänge gegeneinander verdreht und überlappen, nachher ist der Grundriss rechtwinklig und konsistent.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Diskussion »Graph Optimierung == Full SLAM?«</div>
+  <p>Meist ja. Die Graph-Optimierung schätzt alle Posen des Pfades und die Landmarken gemeinsam. Damit löst sie das Full SLAM Problem $p(x_{1:t}, m \mid z_{1:t}, u_{1:t})$, und auch vergangene Posen werden korrigiert. Sie liefert aber in der Regel nur die wahrscheinlichste Konfiguration (Maximum a posteriori), keine vollständige Verteilung. Eine Einschränkung gibt es bei Pose-Graphen. Sie enthalten nur Roboterposen, die Karte wird erst danach aus den optimierten Posen gebaut.</p>
+</div>
+
+<h3 id="loopclosure">Loop Closure <span class="folie">F35</span></h3>
+<p>F35 vergleicht zwei SLAM-Varianten. Die 3D-Variante hat Loop Closure, die 2D-Variante nicht. Der 2D-SLAM kann den Fehler, der in den geraden Gängen aufkommt, nicht rückwirkend korrigieren.</p>
+<div data-viz="k1-drift" data-title="Drift und Loop Closure" data-badge="Simulation">Eigene Simulation. Grau ist der wahre Pfad, rot die Schätzung aus aufintegrierter Odometrie. Mit »Fahren« fährt der Roboter eine Runde. Der Fehler wächst, weil jeder Schritt auf dem vorherigen aufbaut (F19). Rechts steht der Positionsfehler über der Zeit. Am Ziel erkennt der Roboter den Startpunkt wieder. »Loop Closure« verteilt den Endfehler gleichmäßig auf alle Schritte zurück (grün). Mit »Absolutencoder« ist jede Schätzung unabhängig von der vorherigen wie bei einem Industrieroboter, dann wächst der Fehler nicht.</div>
+
+<h3 id="semantic">Semantic SLAM <span class="folie">F36</span></h3>
+<p>F36 zeigt das Konzept eines semantischen SLAMs, der dynamische Hindernisse wie Menschen ausblendet. Rohe RGB-Bilder gehen in eine Segmentierung mit SegNet und in eine ORB-Feature-Extraktion. Ein Moving Consistency Check und die Segmentierung entfernen Ausreißer auf bewegten Objekten. Mit den Tiefenbildern entstehen daraus eine Visual Odometry und eine Semantic Octo-Tree Map. So lassen sich dynamische Szenen lösen, die die Static World Assumption von F28 verletzen.</p>
+
+<h3 id="vergleich">Filter-based und Graph-based SLAM im Vergleich <span class="folie">F26–F35</span></h3>
+<table>
+  <thead><tr><th></th><th>Filter-based SLAM</th><th>Graph-based SLAM</th></tr></thead>
+  <tbody>
+    <tr><td>Grundidee</td><td>Landmarken in den State des (EK-)Filters aufnehmen</td><td>Posen und Landmarken als Knoten, Odometrie und Messungen als Kanten</td></tr>
+    <tr><td>Problem (eigene Zuordnung)</td><td>Online SLAM</td><td>Full SLAM</td></tr>
+    <tr><td>Vergangene Posen</td><td>werden nicht korrigiert</td><td>werden bei der Optimierung mitkorrigiert</td></tr>
+    <tr><td>Loop Closure</td><td>nur indirekt über Landmarken</td><td>Schleifen gehen direkt in die Optimierung ein</td></tr>
+    <tr><td>Aufwand</td><td>Kovarianz wächst quadratisch mit $N$</td><td>hoher Rechenaufwand, hochdimensionale Error-Minimierung</td></tr>
+    <tr><td>Kapitel</td><td>3 und 5</td><td>6 und 7</td></tr>
+  </tbody>
+</table>
+
+<h2 id="kurzfragen">Kurzfragen</h2>
+<div class="kurzfragen">
+  <div class="kurzfrage"><div class="q">Warum ist SLAM ein Chicken-and-Egg-Problem?</div><div class="reveal">Lokalisierung braucht eine Karte, posenbasiertes Mapping braucht die Roboterpose. Bei SLAM ist beides nicht vorhanden.</div></div>
+  <div class="kurzfrage"><div class="q">Was unterscheidet die Zustandsschätzung in mobiler Robotik und in Industrierobotik?</div><div class="reveal">In mobiler Robotik integriert sich der Fehler zeitdiskret auf, nach der ersten Bewegung gibt es keinen Ground Truth mehr. Industrieroboter messen mit Absolutencodern unabhängig von vorherigen Zeitpunkten.</div></div>
+  <div class="kurzfrage"><div class="q">Welche Variablen schätzt Online SLAM, welche Full SLAM?</div><div class="reveal">Online SLAM schätzt die Karte und die aktuelle Pose, $p(x_t, m \mid z_{1:t}, u_{1:t})$. Full SLAM schätzt die Karte und alle Posen, $p(x_{1:t}, m \mid z_{1:t}, u_{1:t})$.</div></div>
+  <div class="kurzfrage"><div class="q">Wie lauten die beiden Annahmen von F28?</div><div class="reveal">Static World Assumption $p(z_t \mid z_1, \dots, z_{t-1}, m) = p(z_t \mid m)$ und Markov Assumption $P(x_t \mid x_{t-1}, \dots, x_1) = P(x_t \mid x_{t-1})$.</div></div>
+  <div class="kurzfrage"><div class="q">Roboter bei $(0;\ 0;\ 0°)$ mit $v = 2\,$m/s, $\omega = 0{,}5\,$rad/s, $\Delta t = 1\,$s. Wo ist er nach der linearisierten Kinematik?</div><div class="reveal">$x_t = 0 + 2\cos 0°\cdot 1 = 2$, $y_t = 0 + 2\sin 0° \cdot 1 = 0$, $\theta_t = 0{,}5\,$rad $\approx 28{,}6°$.</div></div>
+  <div class="kurzfrage"><div class="q">Wie viele Werte hat der State eines Filter-based SLAM mit 20 Landmarken $l_n = (x_n, y_n, s_n)$?</div><div class="reveal">$3 + 3\cdot 20 = 63$.</div></div>
+  <div class="kurzfrage"><div class="q">Was bedeutet Loop Closure?</div><div class="reveal">Das »Wiedererkennen« bereits bekannter Posen. Schleifen im gefahrenen Pfad werden bei der Graph-Optimierung berücksichtigt, und aufgelaufener Fehler wird rückwirkend korrigiert.</div></div>
+  <div class="kurzfrage"><div class="q">Warum ist die A-Posteriori-Verteilung auf F31 keine Gauß-Verteilung?</div><div class="reveal">Winkelfehler drehen den restlichen Weg um den Startpunkt. Die Verteilung krümmt sich zur Banane. Eine Gauß-Verteilung ist immer elliptisch.</div></div>
+</div>
+<p><a class="btn" href="../fragen.html#k1">Alle Fragen zu Kapitel 1 üben →</a></p>
+
+<div class="footer">Zusammenfassung von Foliensatz 1 (Schwaiger). Folienangaben beziehen sich auf die Nummer in der Fußzeile. Formeln zu Online und Full SLAM sowie zu den Annahmen nach Probabilistic Robotics (Thrun, Burgard, Fox). Eigene Ergänzungen sind violett markiert.</div>
+</main>
+</div>
+<script src="../vendor/katex/katex.min.js"></script>
+<script src="../vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/viz/k1.js"></script>
+</body>
+</html>

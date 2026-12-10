@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K8 Spatial AI · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-page="skript" data-root="../" data-kapitel="8">
+<div class="page">
+<aside class="toc"></aside>
+<main>
+
+<div class="kicker">Kapitel 8 · Foliensatz 8</div>
+<h1>Spatial AI</h1>
+<p class="lead">Foundation Models liefern vortrainierte Repräsentationen für Sprache, Bilder und Sensorik. Vision Language Models wie CLIP bilden Text und Bilder in denselben Feature-Space ab und vergleichen sie über die Kosinus-Ähnlichkeit. Semantic SLAM trägt solche Features geometrisch konsistent in Karten ein. Spatial AI geht weiter und lernt Geometrie und Semantik gemeinsam, bis hin zu Ende-zu-Ende gelerntem SLAM. Das Kapitel schließt mit der Frage, wozu explizite Karten dann noch nötig sind, und mit dem EU AI Act.</p>
+
+<h2 id="foundation">Foundation Models <span class="folie">F4–F14</span></h2>
+
+<h3 id="fm-einfuehrung">Einführung <span class="folie">F4</span><span class="pruef">★ Prüfung</span></h3>
+<p>Klassisches Deep Learning entwirft Modellarchitektur, Loss und Optimierung für eine spezifische Aufgabe. Jedes Modell lernt dabei von Grund auf.</p>
+<div class="box merk">
+  <div class="box-title">Probleme des aufgabenspezifischen Trainings <span class="anzahl">3</span> <span class="folie">F4</span></div>
+  <ol>
+    <li>Training großer Modelle von Grund auf ist rechenintensiv, datenintensiv und langwierig.</li>
+    <li>Oft gibt es keine annotierten Daten in der Zieldomäne.</li>
+    <li>Redundanz. Alle Modelle agieren in der gleichen Welt mit konsistenten Regeln (Physik).</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Lösung Foundation Models <span class="anzahl">3</span> <span class="folie">F4</span></div>
+  <ol>
+    <li>Gleiche Semantik (Sprache, Bilder, Sensorik) ist auf viele Aufgaben anwendbar.</li>
+    <li>Vortrainiert anhand riesiger und vielfältiger Datensätze</li>
+    <li>Ziel ist das Erzeugen universeller Repräsentationen.</li>
+  </ol>
+</div>
+
+<h3 id="latent">Latenter Raum <span class="folie">F5</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Latenter Raum</div>
+  <p>Der latente Raum ist die interne Repräsentation der Eingabedaten im Modell. Sie ist kompakt, abstrakt und aufgabenagnostisch. »Ähnliche« Features bedeuten ähnliche Bedeutung bzw. Semantik und umgekehrt.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">Ziele guter Repräsentationen <span class="anzahl">5</span> <span class="folie">F5</span></div>
+  <ol>
+    <li>Lineare Separierbarkeit → lineare Projektion mittels MLP auf den Task</li>
+    <li>Invarianz → Repräsentation ändert sich nicht bei Transformationen</li>
+    <li>Äquivarianz → Repräsentation reagiert vorhersagbar auf Transformationen</li>
+    <li>Dekomposition/Entkoppelung → unabhängige Faktoren, redundanzarm und dekorreliert</li>
+    <li>Universalität/Transfer → domänenübergreifend nutzbar, auch ohne Fine-Tuning</li>
+  </ol>
+</div>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Invarianz und Äquivarianz als Formel</div>
+  <p>Sei $f$ der Encoder und $T$ eine Transformation des Eingangs $x$, etwa eine Drehung. Invarianz heißt $f(T x) = f(x)$. Äquivarianz heißt $f(T x) = T'\,f(x)$ mit einer bekannten Transformation $T'$ im Feature-Space. Für eine Klasse wie »Tasse« ist Invarianz gewünscht. Für die Lage der Tasse, die ein Roboter greifen soll, braucht es Äquivarianz.</p>
+</div>
+<div data-viz="k8-invarianz" data-title="Invariante und äquivariante Features (eigene Ergänzung)">Eigene Ergänzung. Ein Werkstück wird gedreht und verschoben. Links steht das Objekt, rechts zwei Arten von Features. Fläche, Umfang und sortierte Kantenlängen bleiben bei jeder Drehung und Verschiebung gleich, sie sind invariant. Schwerpunkt und Hauptachse bewegen sich genau so wie das Objekt, sie sind äquivariant. Ändere Winkel und Verschiebung und vergleiche die Zahlen im Readout.</div>
+
+<h3 id="dino">DINOv2 <span class="folie">F6</span></h3>
+<p>DINOv2 lernt Bildrepräsentationen aus Millionen unbeschrifteter Bilder. Es braucht also keine Annotationen.</p>
+<div class="box merk">
+  <div class="box-title">Trainingsprinzip von DINOv2 <span class="anzahl">3</span> <span class="folie">F6</span></div>
+  <ol>
+    <li>Minimierung des Unterschieds zwischen den Repräsentationen verschiedener Bildausschnitte</li>
+    <li>Gleichzeitige Maximierung der Entropie der Repräsentationen</li>
+    <li>Stabilisierung durch zwei Modelle (grob/fein). Optimiert wird das feine Modell, das grobe Modell folgt den Gewichten langsam (Model Distillation).</li>
+  </ol>
+</div>
+<p>Die Folie nennt die Stabilisierung durch zwei Modelle »Joint Embedding Predictive Architecture«. Ergebnis sind invariante, geometrisch strukturierte Repräsentationen. Die sehr gute Invarianz macht DINOv2 interessant für geometrische Anwendungen in der Robotik.</p>
+<p>Die Abbildung auf F6 zeigt den Ablauf. Aus einem Eingangsbild entstehen $m = 2$ globale und $n = 2$ lokale Ausschnitte (Crops). Die globalen gehen in den Teacher ViT, die lokalen in den Student ViT. Beide Netze haben einen Patch Head und einen CLS Head. Der DINO Loss nähert die Features gleicher Bildausschnitte an. Der Koleo Loss maximiert die Entropie zwischen den CLS Tokens. Der Loss optimiert nur den Student, der Teacher folgt ihm langsam.</p>
+<div data-viz="k8-dino" data-title="DINOv2 Training nach F6" data-badge="Ablauf">Eigene Zeichnung nach der Abbildung auf F6. »Nächster Schritt« geht den Ablauf von den Crops über Teacher und Student bis zu den beiden Losses und der Gewichtsanpassung durch. Grob entspricht dem Teacher, fein dem Student.</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Self-Distillation statt JEPA</div>
+  <p>DINO und DINOv2 (Oquab et al. 2023) arbeiten mit Self-Distillation. Ein Schüler-Netz (Student) wird per Gradientenabstieg trainiert. Das Lehrer-Netz (Teacher) bekommt keine Gradienten, seine Gewichte sind ein exponentiell gleitender Mittelwert (EMA) der Schülergewichte. Der Begriff Joint Embedding Predictive Architecture (JEPA) bezeichnet in der Literatur eher I-JEPA (Assran et al. 2023), das Features verdeckter Bildbereiche vorhersagt. Außerdem sieht der Student in DINOv2 alle Crops, der Teacher nur die globalen.</p>
+</div>
+
+<h3 id="vlm1">Vision Language Modelle <span class="folie">F7</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Vision Language Model (VLM)</div>
+  <p>Ein Vision Language Model bildet natürliche Sprache und Bilder in den gleichen Feature-Space ab.</p>
+</div>
+<div class="box merk">
+  <div class="box-title">CLIP als Beispiel <span class="anzahl">3</span> <span class="folie">F7</span></div>
+  <ol>
+    <li>Gemeinsames Training von Text- und Bildencoder anhand großer Datensätze (laut Folie z. B. COCO)</li>
+    <li>Textphrase → Textencoder → ein Feature-Vektor mit Länge 512</li>
+    <li>Bild → Bildencoder → ein Feature-Vektor mit Länge 512</li>
+  </ol>
+</div>
+<p>Begriffe und Bilder mit semantischer Ähnlichkeit haben eine hohe Kosinus-Ähnlichkeit im Feature-Space. Pro Bild gibt es genau einen Feature-Vektor.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Trainingsdaten und Vektorlänge von CLIP</div>
+  <p>CLIP (Radford et al. 2021) wurde nicht mit COCO trainiert, sondern mit rund 400 Mio. Bild-Text-Paaren aus dem Internet. COCO ist ein Datensatz mit Bildbeschriftungen, der eher zur Auswertung dient. Die Länge 512 gilt für bestimmte Varianten wie ViT-B/32. Größere Varianten wie ViT-L/14 haben 768 oder mehr Dimensionen.</p>
+</div>
+
+<h3 id="vlm2">Training und Zero-Shot-Klassifikation mit CLIP <span class="folie">F8</span></h3>
+<p>F8 zeigt die Abbildung aus dem CLIP-Paper, auf der Folie »dreistufiges Training« genannt.</p>
+<div class="box merk">
+  <div class="box-title">Drei Stufen in der Abbildung zu CLIP <span class="anzahl">3</span> <span class="folie">F8</span></div>
+  <ol>
+    <li>Contrastive Pre-Training. $N$ Bild-Text-Paare gehen durch Bild- und Textencoder. In der $N\times N$-Matrix der Skalarprodukte $I_i\cdot T_j$ werden die Einträge der Diagonale (zusammengehörige Paare) groß, alle anderen klein.</li>
+    <li>Klassifikator aus Label-Text erzeugen. Jede Klasse wird in einen Satz wie »A photo of a {object}« eingesetzt und vom Textencoder zu $T_1, \dots, T_N$ codiert.</li>
+    <li>Zero-Shot-Vorhersage. Das Bild wird zu $I_1$ codiert. Die Klasse mit dem größten $I_1\cdot T_j$ gewinnt, z. B. »A photo of a dog«.</li>
+  </ol>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Zero-Shot-Klassifikation (nach Abbildung F8)</div>
+  $$\hat c = \arg\max_{j}\ \text{sim}_{\cos}(f_\text{Bild}, f_{\text{Text},j})$$
+  <ul class="symbole">
+    <li>$f_\text{Bild}$ Feature-Vektor des Bildes aus dem Bildencoder</li>
+    <li>$f_{\text{Text},j}$ Feature-Vektor des Prompts für Klasse $j$ aus dem Textencoder</li>
+    <li>$\hat c$ vorhergesagte Klasse, ohne Training auf diesen Klassen (»zero shot«)</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Nur Stufe 1 ist Training</div>
+  <p>Im Paper heißt die Abbildung nicht »dreistufiges Training«. Nur Stufe 1 ist Training. Stufe 2 erzeugt aus den Klassennamen ohne Training einen Klassifikator, Stufe 3 ist reine Inferenz. CLIP normiert die Feature-Vektoren vor dem Skalarprodukt, deshalb ist $I_i\cdot T_j$ dort gleich der Kosinus-Ähnlichkeit.</p>
+</div>
+
+<h3 id="aehnlichkeit">Ähnlichkeitsmaße <span class="folie">F9</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Euklidische Distanz</div>
+  $$d(f_i, f_j) = \lVert f_i - f_j \rVert_2 = \sqrt{\textstyle\sum_k (f_{i,k} - f_{j,k})^2}$$
+  <ul class="symbole">
+    <li>$f$ Feature-Vektor im latenten Raum, ohne Einheit</li>
+    <li>kleine Distanz bedeutet ähnlich, Wertebereich $[0, \infty)$</li>
+  </ul>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Kosinus-Ähnlichkeit</div>
+  $$\text{sim}_{\cos}(f_i, f_j) = \frac{f_i \cdot f_j}{\lVert f_i\rVert\,\lVert f_j\rVert}$$
+  <ul class="symbole">
+    <li>$f_i \cdot f_j = \sum_k f_{i,k} f_{j,k}$ Skalarprodukt</li>
+    <li>$\lVert f\rVert = \sqrt{f\cdot f}$ Länge des Vektors</li>
+    <li>Wertebereich $[-1, 1]$, groß bedeutet ähnlich. Der Wert ist der Kosinus des Winkels zwischen den Vektoren und hängt nicht von deren Länge ab.</li>
+  </ul>
+</div>
+<p>Beispiel auf F9 ist der CLIP-Prompt »Skiing in the mountains«. Die Bild-Features des Skifahrers liegen nahe am Text-Prompt. Die Abbildung zeigt vier Bilder mit beiden Maßen.</p>
+<table>
+  <thead><tr><th>Bild</th><th>Euklidisch</th><th>Kosinus</th></tr></thead>
+  <tbody>
+    <tr><td>Auto</td><td>1,297</td><td>0,159</td></tr>
+    <tr><td>Katze</td><td>1,298</td><td>0,158</td></tr>
+    <tr><td>Hund</td><td>1,308</td><td>0,144</td></tr>
+    <tr><td>Skifahrer</td><td>1,211</td><td>0,267</td></tr>
+  </tbody>
+</table>
+<p>Der Skifahrer hat die kleinste Distanz und die größte Kosinus-Ähnlichkeit. Beide Maße ergeben hier dieselbe Rangfolge.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Zusammenhang bei normierten Vektoren</div>
+  <p>Haben beide Vektoren die Länge 1, gilt $d^2 = \lVert f_i\rVert^2 + \lVert f_j\rVert^2 - 2 f_i\cdot f_j = 2 - 2\,\text{sim}_{\cos}$, also $$d = \sqrt{2 - 2\,\text{sim}_{\cos}}$$ Mit den Werten von F9 passt das genau. Für den Skifahrer ist $\sqrt{2 - 2\cdot 0{,}267} = \sqrt{1{,}466} = 1{,}211$, für das Auto $\sqrt{2 - 0{,}318} = \sqrt{1{,}682} = 1{,}297$. CLIP-Features sind also normiert, und dann liefern beide Maße dieselbe Rangfolge. Bei nicht normierten Vektoren kann die Rangfolge abweichen, weil die Distanz auch die Länge misst.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Kosinus-Ähnlichkeit und euklidische Distanz (eigenes Beispiel)</div>
+  <p>Text-Feature $t = (4;\ 3)$, Bild-Features $b_1 = (3;\ 4)$, $b_2 = (8;\ 6)$, $b_3 = (-3;\ 4)$. Gegeben: $\sqrt2 = 1{,}414$, $\sqrt{50} = 7{,}071$.</p>
+  <ol>
+    <li>Längen $\lVert t\rVert = \sqrt{16 + 9} = 5$, $\lVert b_1\rVert = 5$, $\lVert b_2\rVert = \sqrt{64 + 36} = 10$, $\lVert b_3\rVert = 5$.</li>
+    <li>Skalarprodukte $t\cdot b_1 = 12 + 12 = 24$, $t\cdot b_2 = 32 + 18 = 50$, $t\cdot b_3 = -12 + 12 = 0$.</li>
+    <li>Kosinus $\frac{24}{5\cdot 5} = 0{,}96$, $\frac{50}{5\cdot 10} = 1$, $\frac{0}{25} = 0$.</li>
+    <li>Distanzen $d(t, b_1) = \lVert(1;\ -1)\rVert = \sqrt2 = 1{,}414$, $d(t, b_2) = \lVert(-4;\ -3)\rVert = 5$, $d(t, b_3) = \lVert(7;\ -1)\rVert = \sqrt{50} = 7{,}071$.</li>
+  </ol>
+  <p>Nach Kosinus ist $b_2$ am ähnlichsten, er zeigt in genau dieselbe Richtung wie $t$. Nach euklidischer Distanz ist $b_1$ am nächsten, weil $b_2$ doppelt so lang ist. $b_3$ steht senkrecht auf $t$ und ist nach beiden Maßen am unähnlichsten.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Zero-Shot-Klassifikation (eigenes Beispiel)</div>
+  <p>Bild-Feature $f_B = (1;\ 1;\ 1;\ 1)$. Prompt-Features »Hund« $t_1 = (1;\ 2;\ 2;\ 4)$, »Katze« $t_2 = (2;\ -1;\ 4;\ -2)$, »Auto« $t_3 = (4;\ -2;\ -2;\ 1)$.</p>
+  <ol>
+    <li>Längen $\lVert f_B\rVert = \sqrt4 = 2$, $\lVert t_1\rVert = \sqrt{1 + 4 + 4 + 16} = 5$, ebenso $\lVert t_2\rVert = \lVert t_3\rVert = \sqrt{25} = 5$.</li>
+    <li>Skalarprodukte $f_B\cdot t_1 = 9$, $f_B\cdot t_2 = 3$, $f_B\cdot t_3 = 1$.</li>
+    <li>Kosinus $\frac{9}{10} = 0{,}9$, $\frac{3}{10} = 0{,}3$, $\frac{1}{10} = 0{,}1$.</li>
+    <li>$\arg\max$ ist $t_1$. Das Bild wird als »Hund« klassifiziert.</li>
+  </ol>
+  <p>Weil alle Prompts gleich lang sind, reicht hier schon der Vergleich der Skalarprodukte.</p>
+</div>
+<div data-viz="k8-latent" data-title="Latenter Raum mit Text- und Bild-Features">Vereinfachung. Echte CLIP-Features haben 512 Dimensionen, hier sind es 2. Im Modus »Suche« ziehst du den Text-Prompt (blaues Quadrat) und siehst für jedes Bild (orange Punkte) Kosinus-Ähnlichkeit und euklidische Distanz. Im Modus »Zero-Shot« ziehst du das Bild, und die Klasse mit der größten Kosinus-Ähnlichkeit gewinnt. Ohne Normierung können beide Maße unterschiedliche Sieger liefern. Mit »Vektoren normieren« liegen alle Punkte auf dem Einheitskreis, dann gilt $d = \sqrt{2 - 2\,\text{sim}_{\cos}}$ und die Rangfolgen stimmen überein.</div>
+<div data-viz="k8-kosinus" data-title="Kosinus-Ähnlichkeit gegen euklidische Distanz">Zwei Vektoren $f_i$ (blau) und $f_j$ (orange). Der Regler »Längenfaktor« streckt $f_j$, ohne seine Richtung zu ändern. Die Kosinus-Ähnlichkeit bleibt gleich, die euklidische Distanz ändert sich. Der Regler »Winkel« dreht $f_j$. Rechts siehst du beide Maße über dem Längenfaktor, der Punkt markiert die aktuelle Einstellung.</div>
+
+<h3 id="multiscale">Features pro Pixel aus Bildausschnitten <span class="folie">F10</span></h3>
+<p>Ein VLM wie CLIP liefert nur einen Feature-Vektor pro Bild. Damit lässt sich nur die Ähnlichkeit zwischen dem ganzen Bild und dem Text berechnen. Für eine Karte braucht es aber Features pro Pixel.</p>
+<div class="box merk">
+  <div class="box-title">Lösung für VLM-Features pro Pixel <span class="anzahl">3</span> <span class="folie">F10</span></div>
+  <ol>
+    <li>Berechnung der VLM-Features über mehrere, verschieden große Bildausschnitte</li>
+    <li>Interpolation zwischen den Feature-Punkten</li>
+    <li>Folge ist eine unscharfe Heatmap.</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F10 zeigt das Multiscale CLIP Preprocessing. Aus dem Trainingsbild werden Image Patches in mehreren Größen ausgeschnitten, durch CLIP geschickt und zu einer Pyramide von Multiscale CLIP Features gestapelt.</p>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Bilineare Interpolation zwischen Ausschnitten (eigene Ergänzung)</div>
+  <p>Vier benachbarte Ausschnitte haben in ihren Mittelpunkten die Kosinus-Ähnlichkeit zum Prompt oben links $0{,}2$, oben rechts $0{,}6$, unten links $0{,}4$, unten rechts $0{,}8$. Ein Pixel liegt bei $u = 0{,}25$ (Anteil nach rechts) und $v = 0{,}5$ (Anteil nach unten).</p>
+  <ol>
+    <li>Oben $0{,}2 + 0{,}25\cdot(0{,}6 - 0{,}2) = 0{,}3$</li>
+    <li>Unten $0{,}4 + 0{,}25\cdot(0{,}8 - 0{,}4) = 0{,}5$</li>
+    <li>Senkrecht $0{,}3 + 0{,}5\cdot(0{,}5 - 0{,}3) = 0{,}4$</li>
+  </ol>
+  <p>Das Pixel bekommt den Wert 0,4. Die Werte ändern sich weich von Ausschnitt zu Ausschnitt. Deshalb ist die Heatmap unscharf und Objektkanten verschwimmen.</p>
+</div>
+
+<h3 id="nachteile-fm">Nachteile gängiger Foundation Models <span class="folie">F11</span></h3>
+<div class="box merk">
+  <div class="box-title">Probleme abhängig von <span class="anzahl">3</span> <span class="folie">F11</span></div>
+  <ol>
+    <li>Modalität</li>
+    <li>Trainingsdaten</li>
+    <li>Architektur</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Beispiele für Nachteile <span class="anzahl">3</span> <span class="folie">F11</span></div>
+  <ol>
+    <li>Multi-Scale CLIP → verschwommen</li>
+    <li>MaskCLIP → blickwinkelabhängiges Rauschen</li>
+    <li>DINO (ViT-basierte Modelle) → nur ein Feature pro Patch (niedrige Auflösung)</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F11 zeigt oben Open-CLIP mit verschwommener Ähnlichkeit für die Prompts »Lilie« und »Vase«. Unten zeigt Mask-CLIP Rauschen in den Features eines Waldbildes.</p>
+<div data-viz="k8-multiscale" data-title="Multi-Scale-Heatmap und Feature pro Patch">Vereinfachte Simulation (eigene Ergänzung). Links ist ein Bild mit dem gesuchten Objekt. In der Mitte bekommt jeder Ausschnitt einen Ähnlichkeitswert, hier der Anteil des Objekts im Ausschnitt. Die Werte werden zwischen den Ausschnittmitten interpoliert und über die Größen gemittelt. Rechts gibt es wie bei ViT-Modellen nur einen Wert pro Patch. Ändere Ausschnittgröße und Patchgröße. Große Ausschnitte machen die Heatmap unscharf, große Patches machen sie grob und blockig.</div>
+
+<h3 id="slam-loesung">SLAM als Lösung <span class="folie">F12</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die Idee ist ein Mapping der Features. Mehrere Blickwinkel auf dieselbe Stelle werden geometrisch in Übereinstimmung gebracht. So mittelt sich blickwinkelabhängiges Rauschen heraus.</p>
+<table>
+  <thead><tr><th>Vorteil</th><th>Nachteil</th></tr></thead>
+  <tbody>
+    <tr><td>Geometrisch konsistente Einbettung von Semantik in Karten</td><td>Hohe Komplexität und benötigte Rechenleistung, weil sich jeder Karteneintrag erweitert</td></tr>
+  </tbody>
+</table>
+<div class="box formel">
+  <div class="box-title">Formel · Inhalt eines Karteneintrags</div>
+  $$p_{occ} \in \mathbb R^1, \qquad p_{rgb} \in \mathbb R^3, \qquad p_{feat} \in \mathbb R^{512}$$
+  <ul class="symbole">
+    <li>$p_{occ}$ belegt oder nicht belegt, ein Wert</li>
+    <li>$p_{rgb}$ Farbe, drei Werte</li>
+    <li>$p_{feat}$ VLM-Feature, 512 Werte</li>
+  </ul>
+  <p>Ein semantischer Karteneintrag hat damit $1 + 3 + 512 = 516$ Werte statt einem. Deshalb sind optimierte Kartendarstellungen nötig.</p>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Speicherbedarf einer dichten Karte (eigene Ergänzung)</div>
+  $$S = n_\text{Zellen}\cdot n_\text{Werte}\cdot b, \qquad n_\text{Zellen} = \frac{L_x}{r}\cdot\frac{L_y}{r}\cdot\frac{L_z}{r}$$
+  <ul class="symbole">
+    <li>$S$ Speicherbedarf in Byte</li>
+    <li>$n_\text{Werte}$ Werte je Eintrag, z. B. 1 für Occupancy oder 516 für Occupancy, Farbe und Feature</li>
+    <li>$b$ Byte je Wert, 4 für float32, 2 für float16</li>
+    <li>$L_x, L_y, L_z$ Abmessungen des Raums in m, $r$ Zellgröße (Auflösung) in m</li>
+  </ul>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Speicher einer semantischen Karte (eigenes Beispiel)</div>
+  <p>Ein Raum von $10\,\text{m}\times 10\,\text{m}\times 2\,\text{m}$ wird mit $r = 10\,$cm kartiert. Jeder Wert ist float32 mit 4 Byte. 1 MB sind $10^6$ Byte.</p>
+  <ol>
+    <li>Zellen $100\cdot 100\cdot 20 = 200\,000$</li>
+    <li>Reines Occupancy Grid $200\,000\cdot 1\cdot 4 = 800\,000\,$Byte $= 0{,}8\,$MB</li>
+    <li>Mit Farbe und Feature $1 + 3 + 512 = 516$ Werte, $516\cdot 4 = 2064\,$Byte je Eintrag</li>
+    <li>Gesamt $200\,000\cdot 2064 = 412\,800\,000\,$Byte $= 412{,}8\,$MB</li>
+    <li>Faktor $412{,}8 / 0{,}8 = 516$</li>
+  </ol>
+  <p>Der Faktor ist einfach die Zahl der Werte je Eintrag. Halbiert man die Zellgröße auf 5 cm, gibt es achtmal so viele Zellen und damit rund 3,3 GB.</p>
+</div>
+<div data-viz="k8-speicher" data-title="Speicherbedarf semantischer Karten">Wähle Raumgröße, Auflösung, Feature-Dimension und Datentyp. Links stehen die Balken für reines Occupancy ($p_{occ}$), mit Farbe ($p_{occ}$ und $p_{rgb}$) und mit Feature ($p_{occ}$, $p_{rgb}$ und $p_{feat}$) auf logarithmischer Achse. Rechts wächst der Speicher linear mit der Zellanzahl (F24). Die Zellanzahl selbst wächst in 3D mit der dritten Potenz der Kantenlänge.</div>
+<p>Die Abbildung auf F12 zeigt die Kartographierung von Sprach-Features zur Segmentierung der Umwelt (OTAS) an einem Waldbild. Zu sehen sind das RGB-Eingangsbild, CLIP-Features und DINOv2-Features jeweils als PCA, daraus gebildete Cluster und gepoolte Features.</p>
+
+<h3 id="lerf">VLM-Kartographierung in Neural Radiance Fields <span class="folie">F13</span></h3>
+<p>F13 zeigt LERF. VLM-Features werden in ein Neural Radiance Field eingetragen. Die Kosinus-Ähnlichkeit zwischen Text-Prompt und den VLM-Features der Karte ergibt die semantische Relevanz jeder Stelle für den Prompt. Beispiele sind »lily«, »vase«, »stuffed bear« und »wooden spoon«. Im Vergleich zu reinem 2D CLIP ist die Relevanz in der 3D-Karte schärfer auf das Objekt begrenzt.</p>
+
+<h3 id="rayfronts">VLM-Kartographierung in Occupancy Grids <span class="folie">F14</span></h3>
+<p>F14 zeigt RayFronts. VLM-Features werden outdoor in ein Occupancy Grid kartiert. Damit lässt sich die Karte nach Prompts oder Zielbildern »durchsuchen«, im Beispiel mit der Anfrage »Picnic Table«.</p>
+
+<h2 id="spatial-ai">Spatial AI <span class="folie">F16–F27</span></h2>
+
+<h3 id="sowhat-semantic">Semantic SLAM · So What <span class="folie">F16</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Zwei Formen von Reasoning im Semantic SLAM <span class="anzahl">2</span> <span class="folie">F16</span></div>
+  <ol>
+    <li>Pretraining auf historischen Daten (Foundation Models)</li>
+    <li>Optimierung auf aktuellen Sensordaten pro Szene (Mapping/SLAM)</li>
+  </ol>
+</div>
+<ul>
+  <li>Beide Schritte sind Lernen. Das Pretraining lernt global Weltwissen, die Optimierung lernt lokal Szenenwissen.</li>
+  <li>Die Schritte müssen nicht strikt getrennt nacheinander erfolgen.</li>
+  <li>Es kommt zur Verschmelzung von State Estimation, Computer Vision, SLAM und Regelungstechnik.</li>
+</ul>
+<div class="box def">
+  <div class="box-title">Definition · Spatial AI</div>
+  <p>Spatial AI ist das Ergebnis dieser Verschmelzung. Es bezeichnet das gleichzeitige Verständnis von Geometrie und Semantik der Umgebung.</p>
+</div>
+<table>
+  <thead><tr><th></th><th>Pretraining</th><th>Mapping/SLAM</th></tr></thead>
+  <tbody>
+    <tr><td>Daten</td><td>historische Daten</td><td>aktuelle Sensordaten der Szene</td></tr>
+    <tr><td>Wissen</td><td>global, Weltwissen</td><td>lokal, Szenenwissen</td></tr>
+    <tr><td>Beispiel</td><td>Foundation Model wie CLIP oder DINOv2</td><td>Optimierung einer Karte, z. B. Graph SLAM</td></tr>
+  </tbody>
+</table>
+
+<h3 id="bitter">Spatial Artificial Intelligence und die Bitter Lesson <span class="folie">F17</span></h3>
+<p>Historisch wächst die Integration von Pretraining und Lernen in Mapping-Pipelines. Die Idee ist eine immer weitere Auslagerung, bis die komplette SLAM- bzw. Robotik-Aufgabe durch Pretraining gelöst ist. Im Feld erfolgt dann nur noch Inferenz.</p>
+<p>Ob das sinnvoll ist, beantwortet laut Folie Rich Sutton in der Bitter Lesson mit Ja. Die Bitter Lesson sagt, dass Suche und Lernen langfristig besser skalieren als handgemachte Heuristiken. Offen bleibt, ob das auch vollständig für die Robotik gilt. Spatial AI untersucht genau diesen Übergang.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Was die Bitter Lesson sagt</div>
+  <p>Rich Suttons Essay »The Bitter Lesson« (2019) zieht seine Lehre aus Schach, Go, Spracherkennung und Computer Vision. Allgemeine Methoden, die mit Rechenleistung skalieren, also Suche und Lernen, haben dort langfristig handgemachtes Expertenwissen geschlagen. Zu SLAM oder Robotik äußert sich der Essay nicht direkt. Das »Ja« ist eine Übertragung der Folie, die Folie stellt die Übertragbarkeit selbst als offene Frage.</p>
+</div>
+
+<h3 id="vggt">Beispiel Ende-zu-Ende gelerntes SLAM <span class="folie">F18</span></h3>
+<p>VGGT steht für Visual Geometry Grounded Transformer.</p>
+<div class="box merk">
+  <div class="box-title">Eigenschaften von VGGT <span class="anzahl">4</span> <span class="folie">F18</span></div>
+  <ol>
+    <li>Komplett gelernter Full SLAM</li>
+    <li>Sequenzieller Input von RGB-Bildern</li>
+    <li>Großer Transformer als Architektur</li>
+    <li>Schätzung von Kamerapose, Kalibrierung und Tiefenbildern</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Vorteile von VGGT <span class="anzahl">2</span> <span class="folie">F18</span></div>
+  <ol>
+    <li>Kamera-agnostisch und schnell (auf Nvidia GPU)</li>
+    <li>Keine Kalibrierung notwendig</li>
+  </ol>
+</div>
+<p>Die Folie stellt zur Diskussion, warum es dann überhaupt noch SLAM braucht. Die Antwort folgt auf F19 und F27.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · VGGT ist ein Feed-Forward-Modell</div>
+  <p>VGGT (Wang et al. 2025) rechnet aus einem, wenigen oder hunderten Bildern in einem einzigen Vorwärtsdurchlauf Kameraparameter, Tiefenkarten, Punktkarten und Punkt-Tracks. Die Bilder werden gemeinsam als Menge verarbeitet, nicht rekursiv eines nach dem anderen wie in einem Filter. Es gibt keine Optimierung zur Laufzeit wie in Graph SLAM, und es läuft auch keine Schleife über einen wachsenden Datenstrom.</p>
+</div>
+
+<h3 id="nachteile-e2e">Nachteile von Ende-zu-Ende gelerntem SLAM <span class="folie">F19</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Nachteile Ende-zu-Ende gelerntes SLAM <span class="anzahl">3</span> <span class="folie">F19</span></div>
+  <ol>
+    <li>Alle Messungen müssen gleichzeitig in den GPU-Speicher passen.</li>
+    <li>Keine Korrektur über verschiedene Modalitäten (z. B. Radar bei Nebel, Lidar für metrische Tiefe)</li>
+    <li>Nicht erklärbar → Hoffen auf die Robustheit der semantischen Organisation im Modell</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F19 zeigt die Modellarchitektur von Depth Anything 3. Bilder werden in Patches eingebettet, optional kommen Kamera-Tokens dazu. Ein einzelner Transformer (ein Vanilla-DINO-Modell) verarbeitet sie mit Attention innerhalb eines Bildes und über Bilder hinweg. Ein Dual-DPT Head gibt Tiefe und Strahlen aus. Ein Teacher-Modell liefert zusätzliche Trainingssignale.</p>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Vergleich mit klassischem SLAM</div>
+  <table>
+    <thead><tr><th></th><th>Klassisches SLAM (K3 bis K7)</th><th>Ende-zu-Ende gelernt</th></tr></thead>
+    <tbody>
+      <tr><td>Speicher</td><td>rekursiv oder als Graph, Messungen nacheinander</td><td>alle Messungen gleichzeitig auf der GPU</td></tr>
+      <tr><td>Sensorfusion</td><td>beliebige Sensoren über Measurement Models</td><td>keine Korrektur über andere Modalitäten</td></tr>
+      <tr><td>Erklärbarkeit</td><td>explizite Unsicherheit $\Sigma$, nachvollziehbare Schritte</td><td>nicht erklärbar</td></tr>
+      <tr><td>Kalibrierung</td><td>nötig</td><td>nicht nötig</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3 id="interne-repr">Interne Repräsentation eines gelernten SLAM <span class="folie">F20–F21</span></h3>
+<p>Die Abbildung auf F20 und F21 macht die interne Repräsentation mit einer PCA sichtbar. Je drei Hauptkomponenten der Features werden als Farbe dargestellt.</p>
+<div class="box merk">
+  <div class="box-title">Stufen eines gelernten SLAM-Modells <span class="anzahl">3</span> <span class="folie">F20</span></div>
+  <ol>
+    <li>Vision Transformer (ViT) Backbone (DINOv2)</li>
+    <li>Multi-View Attention</li>
+    <li>Dense Prediction Transformer (DPT) Head</li>
+  </ol>
+</div>
+<p>Eingang sind Bilder, Ausgang ist eine Szenenrekonstruktion aus Tiefe, Kameraposen und Kalibrierung. Auf F20 sind die Felder der Multi-View Attention mit »???« markiert. F21 löst sie auf. Auch die Zwischenschichten zeigen geometrisch und semantisch geordnete Strukturen. Was sie genau bedeuten, ist aber nicht explizit festgelegt.</p>
+
+<h3 id="spatiallm">SpatialLM <span class="folie">F22–F23</span></h3>
+<p>Ziel von SpatialLM ist eine strukturierte 3D-Szenenbeschreibung aus Punktwolken. Ein LLM verarbeitet dafür unstrukturierte 3D-Daten aus LiDAR, RGB-D oder Video. Das Problem ist, dass LLMs keine räumlichen Zusammenhänge wahrnehmen können. Die Ausgabe sind Raum-Layout, Wände, Türen, Fenster und 3D-Bounding-Boxes von Objekten.</p>
+<div class="box merk">
+  <div class="box-title">Pipeline von SpatialLM <span class="anzahl">5</span> <span class="folie">F22</span></div>
+  <ol>
+    <li>Punktwolke (z. B. durch SLAM)</li>
+    <li>LLM-spezifischer Encoder</li>
+    <li>Tokenisierung</li>
+    <li>LLM generiert eine semantische 3D-Szenenrepräsentation.</li>
+    <li>Textbasierte Abfragen über die gesamte Szene</li>
+  </ol>
+</div>
+<p>F23 zeigt das Ergebnis als objektinstanzbasierte 3D-Karte. Jedes Objekt hat eine beschriftete Box, etwa wall, door, TV, tv cabinet, sofa, carpet, curtain, plants und stool.</p>
+
+<h3 id="regelung">Nutzung in der Roboterregelung <span class="folie">F24</span><span class="pruef">★ Prüfung</span></h3>
+<p>Das Resultat solcher Verfahren sind dichte, flache Repräsentationen, z. B. eine Punktwolke mit Ähnlichkeitswerten.</p>
+<table>
+  <thead><tr><th>Vorteil</th><th>Nachteil</th></tr></thead>
+  <tbody>
+    <tr><td>Einfache direkte Weiterverarbeitung, z. B. als Costmap</td><td>Schlecht skalierbar auf arbiträre Szenengrößen (bestenfalls lineare Komplexität)</td></tr>
+  </tbody>
+</table>
+<p>Die Abbildung auf F24 zeigt eine sprachbasierte Costmap-Modifikation für einen mobilen Manipulator. Ein Gen-NeRF 3D Encoder und ein Vision Language Model verarbeiten den RGB-D-Datenstrom zu einer latenten Weltrepräsentation. Ein geometrischer Decoder liefert eine implizite SDF für das Geometrieverständnis. Ein semantischer Decoder liefert das Language Grounding, z. B. für »Where's hand lotion?«. Daraus entstehen Befehle wie Nav('table', avoid='lawn') oder Grasp('hand lotion').</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · »Bestenfalls lineare Komplexität«</div>
+  <p>Gemeint ist linear in der Zahl der Karteneinträge $n$. Jede Abfrage muss in einer flachen Repräsentation alle $n$ Einträge mit dem Prompt vergleichen, und der Speicher wächst ebenfalls mit $n$. Die Zahl der Einträge selbst wächst aber mit dem Volumen. Bei fester Auflösung ist das in 3D die dritte Potenz der Kantenlänge. Hierarchische Strukturen wie Octrees finden einen Eintrag dagegen in $O(\log n)$ Schritten.</p>
+</div>
+
+<h3 id="hierarchie">Hierarchische Repräsentationen <span class="folie">F25–F26</span></h3>
+<p>F25 wiederholt Octree und KD-Tree aus Kapitel 2.</p>
+<div class="box merk">
+  <div class="box-title">Eigenschaften von Octree/KD-Tree <span class="anzahl">3</span> <span class="folie">F25</span></div>
+  <ol>
+    <li>Adaptiver Detailgrad je nach Ebene in der Hierarchie → kleinere Voxel in Bereichen mit mehr Detail</li>
+    <li>Rein geometrisch</li>
+    <li>Gute Skalierbarkeit → schnelles Finden relevanter Kartenteile</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Erweiterung durch Knowledge Graphen <span class="anzahl">3</span> <span class="folie">F25</span></div>
+  <ol>
+    <li>Erweiterung auf semantische Hierarchien</li>
+    <li>Ontologien als Basis für die Interaktion der Ebenen</li>
+    <li>z. B. Herd ist Teil von Küche, Küche ist Teil von Wohnung.</li>
+  </ol>
+</div>
+<p>Die Abbildung auf F25 zeigt, dass Octree- und KD-Tree-Darstellungen implizit zu geometrischen Hierarchien an Detailgraden führen. Derselbe Baum wird mit drei Auflösungen gezeigt.</p>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Octree-Tiefe und dichtes Gitter (eigene Ergänzung)</div>
+  <p>Ein Würfel mit Kantenlänge $25{,}6\,$m soll bis auf Voxel von $10\,$cm aufgelöst werden.</p>
+  <ol>
+    <li>Zellen je Kante $25{,}6 / 0{,}1 = 256 = 2^8$</li>
+    <li>Jede Octree-Ebene halbiert die Kante, also Tiefe $d = 8$.</li>
+    <li>Ein dichtes Gitter hat $256^3 = 8^8 = 16\,777\,216$ Zellen.</li>
+    <li>Eine Abfrage nach einem Punkt läuft im Octree über $8$ Ebenen, in einer flachen Liste im ungünstigsten Fall über alle $16{,}8$ Mio. Einträge.</li>
+  </ol>
+  <p>Verdoppelt sich die Kantenlänge, braucht der Octree eine Ebene mehr. Das dichte Gitter bekommt achtmal so viele Zellen.</p>
+</div>
+<div data-viz="k8-hierarchie" data-title="Hierarchische Karte und Knowledge Graph">Links eine Wohnung im 2D-Schnitt mit Quadtree, dem 2D-Gegenstück zum Octree. Er teilt nur dort weiter, wo Objekte liegen. Rechts der Knowledge Graph Wohnung → Räume → Objekte. Ein Klick auf einen Raum klappt seine Objekte auf oder zu. Wähle eine Abfrage. Hervorgehoben werden der Pfad im Graphen und die Zellen, die der Quadtree auf dem Weg zum Objekt besucht. Der Readout vergleicht die Schritte mit einer flachen Suche über alle Zellen.</div>
+<p>F26 zeigt ConceptGraphs als Beispiel für Skalierbarkeit durch hierarchische Repräsentationen. Eine RGB-D-Sequenz wird mit Open-Vocabulary Detection und Segmentierung in Objektmasken zerlegt. Ein Feature Extractor berechnet Features neu erkannter Objekte. Über Observation-Object Association und Object Fusion entsteht inkrementell eine 3D-Karte mit einer Menge von Objekten als Knoten. Ein LLM beantwortet Fragen zu Beziehungen zwischen Objekten, z. B. »Objekt 1 liegt auf Objekt 2«. Daraus wird ein 3D Scene Graph aus Knoten und Kanten. Er dient für Segmentierung und Grounding, Roboternavigation und Robotermanipulation.</p>
+
+<h3 id="sowhat-ear">Einsatz Autonomer Robotersysteme · So What <span class="folie">F27</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box merk">
+  <div class="box-title">Entwicklungen laut F27 <span class="anzahl">3</span> <span class="folie">F27</span></div>
+  <ol>
+    <li>Verschmelzung von SLAM, Planung und Regelung in gemeinsamen Kartenrepräsentationen</li>
+    <li>Vision-Language-Action Models (VLA) mappen Textinstruktionen auf Roboter-Stellgrößen.</li>
+    <li>Implizites Reasoning über die wahrgenommene Umgebung im latenten Raum</li>
+  </ol>
+</div>
+<div class="box def">
+  <div class="box-title">Definition · Vision-Language-Action Model (VLA)</div>
+  <p>Ein VLA bildet Textinstruktionen direkt auf Roboter-Stellgrößen ab.</p>
+</div>
+<p>Daraus folgt die Frage »Wozu dann noch SLAM?«. Die Folie gibt zwei Antworten.</p>
+<div class="box merk">
+  <div class="box-title">Gründe für explizite Karten und SLAM <span class="anzahl">2</span> <span class="folie">F27</span></div>
+  <ol>
+    <li>Weiterhin Use Cases für explizite Karten (z. B. Search &amp; Rescue)</li>
+    <li>Keine Sicherheits- und Robustheitsgarantien in vollständig gelernten Systemen</li>
+  </ol>
+</div>
+<p>Wichtig für Produkte und industrielle Anwendungen ist der EU AI Act.</p>
+<div class="box merk">
+  <div class="box-title">EU AI Act für autonome Roboter <span class="anzahl">2</span> <span class="folie">F27</span></div>
+  <ol>
+    <li>Autonome Roboter = Hochrisiko-AI → Dokumentations-, Monitoring- und Safety-Pflichten</li>
+    <li>Nachvollziehbarkeit von Entscheidungen (Interpretierbarkeit), Robustheit und Fallback-Strategien sind in der Systemauslegung zu berücksichtigen.</li>
+  </ol>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Wann ein Roboter Hochrisiko-AI ist</div>
+  <p>Der EU AI Act (Verordnung (EU) 2024/1689) stuft nicht jeden autonomen Roboter pauschal als Hochrisiko ein. Nach Art. 6 ist ein KI-System hochriskant, wenn es Sicherheitsbauteil eines Produkts ist oder selbst ein Produkt ist, das unter EU-Harmonisierungsrecht aus Anhang I fällt und eine Konformitätsbewertung durch Dritte braucht. Dazu zählen z. B. Maschinen. Außerdem gelten die Einsatzbereiche aus Anhang III als hochriskant. Für viele industrielle Roboter mit KI in sicherheitsrelevanten Funktionen trifft das zu, die Einstufung hängt aber vom konkreten Einsatz ab.</p>
+</div>
+
+<h2 id="kurzfragen">Kurzfragen</h2>
+<div class="kurzfragen">
+  <div class="kurzfrage"><div class="q">Welche drei Probleme lösen Foundation Models laut F4?</div><div class="reveal">Training von Grund auf ist rechen-, daten- und zeitintensiv. Oft fehlen annotierte Daten in der Zieldomäne. Alle Modelle lernen redundant dieselbe Welt mit derselben Physik.</div></div>
+  <div class="kurzfrage"><div class="q">Was unterscheidet Invarianz von Äquivarianz?</div><div class="reveal">Eine invariante Repräsentation ändert sich bei einer Transformation des Eingangs nicht. Eine äquivariante ändert sich vorhersagbar mit der Transformation.</div></div>
+  <div class="kurzfrage"><div class="q">Wie groß ist die Kosinus-Ähnlichkeit von $(1;\ 2)$ und $(2;\ 4)$, und warum?</div><div class="reveal">Genau 1. Der zweite Vektor ist das Doppelte des ersten, beide zeigen in dieselbe Richtung. Die euklidische Distanz ist dagegen $\sqrt5 \approx 2{,}236$.</div></div>
+  <div class="kurzfrage"><div class="q">Warum ist die Multi-Scale-CLIP-Heatmap unscharf?</div><div class="reveal">CLIP liefert nur einen Vektor pro Ausschnitt. Die Pixelwerte entstehen durch Interpolation zwischen den Ausschnitten, und große Ausschnitte mitteln über Objektgrenzen hinweg.</div></div>
+  <div class="kurzfrage"><div class="q">Wie viele Werte hat ein Karteneintrag mit Occupancy, Farbe und CLIP-Feature?</div><div class="reveal">$1 + 3 + 512 = 516$ Werte, also 516-mal so viel wie ein reines Occupancy Grid.</div></div>
+  <div class="kurzfrage"><div class="q">Welche zwei Formen von Reasoning kombiniert Semantic SLAM?</div><div class="reveal">Pretraining auf historischen Daten (Foundation Models, global, Weltwissen) und Optimierung auf aktuellen Sensordaten pro Szene (Mapping/SLAM, lokal, Szenenwissen).</div></div>
+  <div class="kurzfrage"><div class="q">Nenne die drei Nachteile von Ende-zu-Ende gelerntem SLAM.</div><div class="reveal">Alle Messungen müssen gleichzeitig in den GPU-Speicher passen, keine Korrektur über andere Modalitäten wie Radar oder Lidar, nicht erklärbar.</div></div>
+  <div class="kurzfrage"><div class="q">Was ist ein VLA, und warum braucht es trotzdem noch SLAM?</div><div class="reveal">Ein Vision-Language-Action Model bildet Textinstruktionen auf Roboter-Stellgrößen ab. Explizite Karten bleiben nötig für Use Cases wie Search &amp; Rescue, und vollständig gelernte Systeme geben keine Sicherheits- und Robustheitsgarantien.</div></div>
+</div>
+<p><a class="btn" href="../fragen.html#k8">Alle Fragen zu Kapitel 8 üben →</a></p>
+
+<div class="footer">Zusammenfassung von Foliensatz 8 (Schwaiger). Folienangaben beziehen sich auf die Nummer in der Fußzeile. Abbildungen der Folien sind in eigenen Worten beschrieben, Visualisierungen sind eigene Zeichnungen. Eigene Ergänzungen sind violett markiert.</div>
+</main>
+</div>
+<script src="../vendor/katex/katex.min.js"></script>
+<script src="../vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/viz/k8.js"></script>
+</body>
+</html>
