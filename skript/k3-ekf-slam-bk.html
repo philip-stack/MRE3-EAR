@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K3 EKF-SLAM BK · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-page="skript" data-root="../" data-kapitel="3">
+<div class="page">
+<aside class="toc"></aside>
+<main>
+
+<div class="kicker">Kapitel 3 · Foliensatz 3</div>
+<h1>EKF-SLAM mit bekannten Korrespondenzen</h1>
+<p class="lead">Ein Roboter schätzt seinen Zustand rekursiv. Er sagt mit dem Motion Model voraus und korrigiert mit Messungen. Dieses Kapitel wiederholt Bayes Filter, Kalman Filter und Extended Kalman Filter und erweitert den EKF dann zu einem SLAM, bei dem die Landmarken mit im State stehen.</p>
+
+<h2 id="wiederholung">Zusammenfassung der zweiten Einheit <span class="folie">F4–F6</span></h2>
+<ul>
+  <li><strong>Datenquellen und Kartenformate</strong> sind Landmarken, Occupancy Grid, Point Cloud und Mesh.</li>
+  <li><strong>Kartenmanipulation</strong> fusioniert einzelne Messungen zu Karten. Optimierte Formen sind ESDF, TSDF und Radiance Fields.</li>
+  <li><strong>Occupancy Grid Mapping</strong> fusioniert Laserscans posenbasiert zu einem 2D Occupancy Grid.</li>
+  <li><strong>Radiance Fields</strong> lernen eine Rendering-Funktion und damit implizit eine Karte. Trainingsdaten sind Messungen plus Posen, das Training ist der Mappingvorgang, die Inferenz liest die statische Karte aus. Neural Radiance Fields rendern mit voll vernetzten Netzen per Ray-Tracing. Gaussian Splatting speichert die Karte als Liste anisotroper 3D-Gauß-Verteilungen und rendert per Rasterisierung.</li>
+</ul>
+<p>Die Abbildung auf F4 zeigt den Kreislauf der Online-Lokalisierung mit Bayes Filter. Das Control Signal führt über das Transition Model zur Schätzung der Zustandsänderung. Das ist die Fehlerquelle. Das Measurement korrigiert die Zustandsänderung.</p>
+
+<h2 id="wahrscheinlichkeit">Wahrscheinlichkeitsrechnung <span class="folie">F8</span></h2>
+<div class="box merk">
+  <div class="box-title">Drei Grundregeln der Wahrscheinlichkeitsrechnung <span class="anzahl">3</span> <span class="folie">F8</span></div>
+  <ol>
+    <li>Law of total Probability $P(A) = \sum_n P(A \cap B_n)$</li>
+    <li>Conditional Probability $P(A \mid B) = \dfrac{P(A \cap B)}{P(B)}$</li>
+    <li>Bayes' Theorem $P(A \mid B) = \dfrac{P(B \mid A)\,P(A)}{P(B)}$</li>
+  </ol>
+</div>
+<ul class="symbole">
+  <li>$A, B$ Ereignisse in einem Wahrscheinlichkeitsraum, die die gesamte Ergebnismenge abdecken</li>
+  <li>$P(A)$ Wahrscheinlichkeit, dass Ereignis $A$ eintritt</li>
+  <li>$P(A \cap B)$ gemeinsame Wahrscheinlichkeit von $A$ und $B$</li>
+  <li>$P(A \mid B)$ Wahrscheinlichkeit von $A$ unter der Bedingung, dass $B$ eingetreten ist</li>
+</ul>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Schnitt, nicht Vereinigung</div>
+  <p>F8 beschreibt $P(A \cap B)$ als »Wahrscheinlichkeit von A vereinigt mit B«. Das Zeichen $\cap$ ist aber der Schnitt, also »A und B treten beide ein«. Die Vereinigung wäre $A \cup B$. Bei der totalen Wahrscheinlichkeit müssen die $B_n$ außerdem eine Zerlegung bilden, also disjunkt sein und zusammen die ganze Ergebnismenge abdecken.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Satz von Bayes mit totaler Wahrscheinlichkeit (eigenes Beispiel)</div>
+  <p>Ein Türsensor meldet »Tür« mit $P(z \mid \text{Tür}) = 0{,}8$ und irrt vor einer Wand mit $P(z \mid \text{Wand}) = 0{,}2$. Vorab gilt $P(\text{Tür}) = 0{,}2$.</p>
+  <ol>
+    <li>Totale Wahrscheinlichkeit für die Meldung
+      $$P(z) = P(z\mid\text{Tür})P(\text{Tür}) + P(z\mid\text{Wand})P(\text{Wand}) = 0{,}8\cdot0{,}2 + 0{,}2\cdot0{,}8 = 0{,}32$$</li>
+    <li>Bayes
+      $$P(\text{Tür}\mid z) = \frac{0{,}8\cdot 0{,}2}{0{,}32} = \frac{0{,}16}{0{,}32} = 0{,}5$$</li>
+  </ol>
+  <p>Eine einzelne Meldung hebt die Wahrscheinlichkeit von 0,2 auf 0,5. Der Nenner $P(z)$ ist genau die Normalisierung, die im Bayes Filter $\eta$ heißt.</p>
+</div>
+
+<h2 id="bayes">Bayes Filter <span class="folie">F9–F11</span></h2>
+<p>Ziel ist die rekursive Schätzung des Zustands eines dynamischen Systems. Bei uns ist das System ein mobiler Roboter. Der Filter wechselt zwischen zwei Schritten.</p>
+<div class="box merk">
+  <div class="box-title">Schritte des Bayes Filters <span class="anzahl">2</span> <span class="folie">F9–F10</span></div>
+  <ol>
+    <li>Schätzung (Prediction) des neuen Zustands aus Control und vorheriger Schätzung</li>
+    <li>Korrektur der Schätzung durch wahrgenommene Measurements</li>
+  </ol>
+</div>
+<h3 id="bayes-schaetzung">Schritt 1 · Schätzung <span class="folie">F9</span></h3>
+<p>Der neue Zustand $x_t$ wird aus dem Control $u_t$ und der Schätzung des vorherigen Zustands geschätzt. Die vorherige Schätzung ist der Prior.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Prediction</div>
+  $$\overline{bel}(x_t) = \int p(x_t \mid u_t, x_{t-1})\, bel(x_{t-1})\, dx_{t-1}$$
+  <ul class="symbole">
+    <li>$bel(x_t)$ Schätzung (Belief) des Zustands $x$ zum Zeitpunkt $t$</li>
+    <li>$\overline{bel}(x_t)$ unkorrigierte Schätzung</li>
+    <li>$p(x_t \mid u_t, x_{t-1})$ Motion Model (State Transition)</li>
+  </ul>
+</div>
+<h3 id="bayes-korrektur">Schritt 2 · Korrektur <span class="folie">F10</span></h3>
+<p>Die Schätzung wird durch wahrgenommene Measurements $z_t$ korrigiert, zum Beispiel aus einem Laserscanner. Das gilt für alle potentiellen Nachfolgezustände $x_t$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Korrektur</div>
+  $$bel(x_t) = \eta\, p(z_t \mid x_t)\, \overline{bel}(x_t)$$
+  <ul class="symbole">
+    <li>$p(z_t \mid x_t)$ Wahrscheinlichkeit, dass $z_t$ wahrgenommen wurde (Measurement Model)</li>
+    <li>$\eta$ Normalisierungskonstante, damit $\int bel(x_t)\,dx_t = 1$</li>
+  </ul>
+</div>
+<h3 id="bayes-posterior">Was der Bayes Filter schätzt <span class="folie">F11</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box def">
+  <div class="box-title">Definition · Belief</div>
+  <p>$$bel(x_t) = p(x_t \mid z_{1:t}, u_{1:t})$$ Der Belief ist die A-Posteriori-Verteilung über den State $x_t$ zum Zeitpunkt $t$. Sie hängt von allen Measurements $z_{1:t}$ und allen Control-Signalen $u_{1:t}$ ab.</p>
+</div>
+<ul>
+  <li>Das Resultat ist eine Wahrscheinlichkeitsverteilung über den aktuellen State. Gesucht ist der State, unter dem die wahrgenommenen Größen am wahrscheinlichsten sind.</li>
+  <li>Es gibt <strong>keine geschlossene Lösung</strong>. Erst Annahmen wie beim Kalman Filter machen den Filter berechenbar.</li>
+</ul>
+<div class="box eigen">
+  <div class="box-title">Eigene Ergänzung · Warum »Bayes« Filter?</div>
+  <p>F11 stellt die Frage zur Diskussion. Der Korrekturschritt ist der Satz von Bayes. Der Posterior ist proportional zu Likelihood mal Prior, also $p(x_t \mid z_t, \dots) \propto p(z_t \mid x_t)\,\overline{bel}(x_t)$. Die Konstante $\eta$ ersetzt den Nenner $P(z_t)$. »Filter« heißt es, weil die Schätzung rekursiv mit jedem neuen Messwert aktualisiert wird.</p>
+</div>
+
+<div data-viz="k3-bayes-diskret" data-title="Diskreter Bayes Filter auf einem Flur">Eigene Ergänzung. Ein Roboter fährt einen kreisförmigen Flur mit 12 Zellen entlang. Drei Zellen haben eine Tür. Die Balken zeigen den Belief je Zelle. »Fahren« führt die Prediction aus, der Belief verschiebt sich und verschmiert durch das Bewegungsrauschen. »Messen« führt die Korrektur mit dem Sensorwert an der wahren Position aus und normalisiert mit $\eta$. Nach wenigen Zyklen ist der Roboter lokalisiert, solange die Türanordnung eindeutig ist.</div>
+
+<h2 id="kf">Kalman Filter <span class="folie">F12–F17</span></h2>
+<h3 id="kf-annahmen">Annahmen <span class="folie">F12</span><span class="pruef">★ Prüfung</span></h3>
+<p>Der Kalman Filter ist eine Implementierung des Bayes Filters für lineare Gauß'sche Systeme.</p>
+<div class="box merk">
+  <div class="box-title">Annahmen des Kalman Filters <span class="anzahl">3</span></div>
+  <ol>
+    <li>Die Zustandsänderung $p(x_t \mid u_t, x_{t-1})$ ist eine lineare Funktion plus Gauß'schem Fehler.</li>
+    <li>Die Messungswahrscheinlichkeit $p(z_t \mid x_t)$ ist eine lineare Funktion plus Gauß'schem Fehler.</li>
+    <li>Der Belief zum Startzeitpunkt $bel(x_0)$ ist normalverteilt und durch Mittelwert $\mu_0$ und Kovarianz $\Sigma_0$ darstellbar.</li>
+  </ol>
+</div>
+<p>Daraus folgt, dass die A-Posteriori-Verteilung $bel(x_t)$ für alle $t$ eine Gauß'sche Verteilung ist. Der Kalman Filter ist damit ein Gauß'scher Filter.</p>
+
+<h3 id="kf-algorithmus">Algorithmus <span class="folie">F13</span></h3>
+<p>F13 zeigt den Algorithmus aus Probabilistic Robotics. Hier in eigener Schreibweise.</p>
+<div class="box formel">
+  <div class="box-title">Algorithmus · Kalman_filter($\mu_{t-1}, \Sigma_{t-1}, u_t, z_t$)</div>
+  $$\begin{aligned}
+  &1{:}\ \ \bar\mu_t = A_t\,\mu_{t-1} + B_t\,u_t \\
+  &2{:}\ \ \bar\Sigma_t = A_t\,\Sigma_{t-1}\,A_t^T + R_t \\
+  &3{:}\ \ K_t = \bar\Sigma_t\,C_t^T\,(C_t\,\bar\Sigma_t\,C_t^T + Q_t)^{-1} \\
+  &4{:}\ \ \mu_t = \bar\mu_t + K_t\,(z_t - C_t\,\bar\mu_t) \\
+  &5{:}\ \ \Sigma_t = (I - K_t\,C_t)\,\bar\Sigma_t \\
+  &6{:}\ \ \text{return } \mu_t, \Sigma_t
+  \end{aligned}$$
+  <p>Zeilen 1 und 2 sind die Schätzung, Zeilen 3 bis 5 die Korrektur.</p>
+</div>
+
+<h3 id="kf-praxis">Kalman Filter in der Praxis <span class="folie">F14–F16</span></h3>
+<p>Geschätzt werden der State-Mittelwert $\mu_t$ und die State-Kovarianz $\Sigma_t$ von $bel(x_t)$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Schritt 1, Schätzung ohne Korrektur <span class="folie">F14</span></div>
+  $$\bar\mu_t = A_t\,\mu_{t-1} + B_t\,u_t, \qquad \bar\Sigma_t = A_t\,\Sigma_{t-1}\,A_t^T + R_t$$
+  <ul class="symbole">
+    <li>$n$ Dimension des State-Vektors, $m$ Dimension des Control-Vektors</li>
+    <li>$A_t$ ($n \times n$) und $B_t$ ($n \times m$) lineare Systemmatrizen</li>
+    <li>$R_t$ ($n \times n$) Prediction-Kovarianz</li>
+  </ul>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Kalman-Gain <span class="folie">F15</span></div>
+  $$K_t = \bar\Sigma_t\,C_t^T\,(C_t\,\bar\Sigma_t\,C_t^T + Q_t)^{-1}$$
+  <ul class="symbole">
+    <li>$K_t$ Einschätzung, wie sehr einer Messung zum Zeitpunkt $t$ vertraut wird</li>
+    <li>$k$ Dimension des Measurement-Vektors</li>
+    <li>$C_t$ lineare Systemmatrix ($k \times n$)</li>
+    <li>$Q_t$ ($k \times k$) Measurement-Kovarianz</li>
+  </ul>
+  <p>Die Matrix-Umkehrung führt zu annähernd kubischer Komplexität $O(k^{2.4})$ in jeder Iteration.</p>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Schritt 2, Korrektur mit dem Kalman-Gain <span class="folie">F16</span></div>
+  $$\mu_t = \bar\mu_t + K_t\,(z_t - C_t\,\bar\mu_t), \qquad \Sigma_t = (I - K_t\,C_t)\,\bar\Sigma_t$$
+  <ul class="symbole">
+    <li>$C_t\,\bar\mu_t$ Measurement-Mittelwert, also die erwartete Messung</li>
+    <li>$z_t$ Measurement-Vektor</li>
+    <li>$z_t - C_t\bar\mu_t$ Innovation, Unterschied zwischen Messung und Erwartung</li>
+  </ul>
+  <p>Die aktuelle Pose ist der Mittelwert $\mu_t$ von $bel(x_t)$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · 1D-Kalman-Filter, ein Zyklus (eigenes Beispiel)</div>
+  <p>Gegeben: $\mu_{t-1} = 2\,$m, $\Sigma_{t-1} = 1\,$m², $A = 1$, $B = 1$, $u_t = 1\,$m, $R = 2\,$m², $C = 1$, $Q = 1\,$m², Messung $z_t = 4\,$m.</p>
+  <ol>
+    <li>Schätzung $\bar\mu = 1\cdot 2 + 1\cdot 1 = 3\,$m und $\bar\Sigma = 1\cdot 1\cdot 1 + 2 = 3\,$m².</li>
+    <li>Kalman-Gain $K = \dfrac{\bar\Sigma}{\bar\Sigma + Q} = \dfrac{3}{3 + 1} = 0{,}75$.</li>
+    <li>Korrektur $\mu = 3 + 0{,}75\,(4 - 3) = 3{,}75\,$m und $\Sigma = (1 - 0{,}75)\cdot 3 = 0{,}75\,$m².</li>
+  </ol>
+  <p>Kontrolle: Der Mittelwert liegt zwischen Prediction 3 und Messung 4, näher an der genaueren Messung. Die Varianz 0,75 ist kleiner als beide Einzelvarianzen 3 und 1. Im Skalarfall gilt allgemein $\Sigma = \frac{\bar\Sigma\,Q}{\bar\Sigma + Q}$.</p>
+</div>
+<div data-viz="k3-kalman-1d" data-title="1D-Kalman-Filter: Prediction und Korrektur">Die graue Kurve ist der Belief $bel(x_{t-1})$. Die blaue Kurve ist die Prediction $\overline{bel}(x_t)$ nach der Bewegung $u_t$. Sie ist um $R$ breiter. Die grüne Kurve ist die Messung mit Varianz $Q$, die rote die korrigierte Schätzung $bel(x_t)$. Ein großes $Q$ (schlechter Sensor) macht $K$ klein, und die rote Kurve bleibt bei der Prediction. Ein großes $R$ (schlechte Odometrie) macht $K$ groß, und die rote Kurve rückt zur Messung.</div>
+
+<h3 id="kf-probleme">Probleme des Kalman Filters <span class="folie">F17</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die Annahmen sind Linearisierung und Gauß'scher Fehler. Beide passen nicht gut zur mobilen Robotik.</p>
+<div class="box merk">
+  <div class="box-title">Probleme des Kalman Filters <span class="anzahl">2</span></div>
+  <ol>
+    <li>Die Linearisierung des Zustandsübergangs ist für mobile Robotik unrealistisch.</li>
+    <li>Motion Models sind keine linearen Modelle.</li>
+  </ol>
+</div>
+<p>Die Lösung ist der Extended Kalman Filter. Die Abbildung auf F17 zeigt die A-Posteriori-Verteilung nach einer Trajektorie. Sie ist bananenförmig gekrümmt und damit keine Gauß-Verteilung.</p>
+
+<h2 id="ekf">Extended Kalman Filter <span class="folie">F19–F26</span></h2>
+<h3 id="ekf-idee">Generalisierung des Kalman Filters <span class="folie">F19</span><span class="pruef">★ Prüfung</span></h3>
+<p>Der EKF lässt die Annahme weg, dass Zustandsänderung und Messung lineare Funktionen sind. Stattdessen gibt es nichtlineare Funktionen $g$ für die Zustandsänderung und $h$ für die Messung.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Nichtlineares System</div>
+  $$x_t = g(u_t, x_{t-1}) + \epsilon_t, \qquad z_t = h(x_t) + \delta_t$$
+  <ul class="symbole">
+    <li>$\epsilon_t$ Gauß'scher Zufallsvektor für die Unsicherheit im Zustandsübergang</li>
+    <li>$\delta_t$ Gauß'scher Zufallsvektor für die Unsicherheit der Messungen</li>
+    <li>beide Vektoren haben Mittelwert 0</li>
+  </ul>
+</div>
+<h3 id="ekf-probleme">Probleme und Lösung <span class="folie">F20</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Probleme</th><th>Lösung</th></tr></thead>
+  <tbody>
+    <tr><td>Keine geschlossene Lösung für nichtlineare $g$ und $h$</td><td>Linearisierung von $g$ und $h$ mittels Taylor-Entwicklung ersten Grades</td></tr>
+    <tr><td>$bel(x_t)$ ist durch die Generalisierung keine Gauß'sche Verteilung</td><td>$\overline{bel}(x_t)$ ist wieder Gauß'sch, weil $bel(x_{t-1})$ durch eine lineare Funktion projiziert wird</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Probleme des EKF-Ansatzes <span class="anzahl">2</span></div>
+  <ol>
+    <li>Keine geschlossene Lösung für nichtlineare $g$ und $h$</li>
+    <li>$bel(x_t)$ ist durch die Generalisierung keine Gauß'sche Verteilung</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Lösung im EKF <span class="anzahl">2</span></div>
+  <ol>
+    <li>Linearisierung von $g$ und $h$ mittels Taylor-Entwicklung ersten Grades</li>
+    <li>$\overline{bel}(x_t)$ ist Gauß'sch, da $bel(x_{t-1})$ durch eine lineare Funktion projiziert wird</li>
+  </ol>
+</div>
+
+<h3 id="ekf-taylor-g">Linearisierung des Motion Models $g$ <span class="folie">F21</span><span class="pruef">★ Prüfung</span></h3>
+<p>Die Taylor-Entwicklung stellt eine Funktion durch ihre Ableitungen dar. Für die Linearisierung braucht es einen Arbeitspunkt. Beim Motion Model ist das der wahrscheinlichste letzte State $\mu_{t-1}$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Taylor-Entwicklung von $g$</div>
+  $$g'(u_t, x_{t-1}) := \frac{\partial g(u_t, x_{t-1})}{\partial x_{t-1}}, \qquad G_t := g'(u_t, \mu_{t-1})$$
+  $$g(u_t, x_{t-1}) \approx g(u_t, \mu_{t-1}) + G_t\,(x_{t-1} - \mu_{t-1})$$
+  <ul class="symbole">
+    <li>$G_t$ Jakobimatrix des Motion Models im Arbeitspunkt, $n \times n$</li>
+    <li>$\mu_{t-1}$ Arbeitspunkt, wahrscheinlichster letzter State</li>
+  </ul>
+</div>
+<h3 id="ekf-taylor-h">Linearisierung des Measurement Models $h$ <span class="folie">F22</span></h3>
+<p>Arbeitspunkt ist hier der neue wahrscheinlichste State aus Sicht des Roboters, also die unkorrigierte Schätzung $\bar\mu_t$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Taylor-Entwicklung von $h$</div>
+  $$H_t := h'(\bar\mu_t), \qquad h(x_t) \approx h(\bar\mu_t) + H_t\,(x_t - \bar\mu_t)$$
+  <ul class="symbole">
+    <li>$H_t$ Jakobimatrix des Measurement Models</li>
+  </ul>
+</div>
+<div data-viz="k3-ekf-linear" data-title="Linearisierung im Arbeitspunkt">Eine Gauß-Verteilung (unten) wird durch eine nichtlineare Funktion $g$ geschickt. Das graue Histogramm links ist das Ergebnis mit 4000 Stichproben, also die wahre Verteilung. Die rote Kurve ist die EKF-Näherung über die Tangente im Arbeitspunkt $\mu$. Bei kleiner Unsicherheit passt sie gut. Bei großer Unsicherheit wird die wahre Verteilung schief und die Tangente liegt daneben. Genau das meint F29 mit »hohe Unsicherheit führt wegen Linearisierung zu Fehlern«.</div>
+
+<h3 id="ekf-praxis">EKF in der Praxis <span class="folie">F23–F25</span><span class="pruef">★ Prüfung</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · Schritt 1, Schätzung ohne Korrektur <span class="folie">F23</span></div>
+  $$\bar\mu_t = g(u_t, \mu_{t-1}), \qquad \bar\Sigma_t = G_t\,\Sigma_{t-1}\,G_t^T + R_t$$
+  <ul class="symbole">
+    <li>$u_t$ Control-Vektor, $g$ Motion Model</li>
+    <li>$G_t$ Jakobimatrix des Motion Models, $R_t$ Prediction-Kovarianz</li>
+  </ul>
+</div>
+<div class="box formel">
+  <div class="box-title">Formel · Schritt 2, Kalman-Gain und Korrektur <span class="folie">F24–F25</span></div>
+  $$K_t = \bar\Sigma_t\,H_t^T\,(H_t\,\bar\Sigma_t\,H_t^T + Q_t)^{-1}$$
+  $$\mu_t = \bar\mu_t + K_t\,(z_t - h(\bar\mu_t)), \qquad \Sigma_t = (I - K_t\,H_t)\,\bar\Sigma_t$$
+  <ul class="symbole">
+    <li>$H_t$ Jakobimatrix des Measurement Models, $Q_t$ Measurement-Kovarianz</li>
+    <li>$z_t$ Measurement-Vektor, $h(\bar\mu_t)$ erwartete Messung</li>
+  </ul>
+  <p>Die aktuelle Pose ist wieder der Mittelwert $\mu_t$ von $bel(x_t)$.</p>
+</div>
+<p>Die linearen Systemmatrizen $A_t$ und $B_t$ des KF entsprechen beim EKF $G_t$. Die lineare Systemmatrix $C_t$ des KF entspricht beim EKF $H_t$.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Was $G_t$ genau ersetzt</div>
+  <p>F23 sagt, $A_t$ und $B_t$ entsprächen $G_t$. Genauer übernimmt $G_t$ die Rolle von $A_t$ in der Kovarianz-Prediction. Die Mittelwert-Prediction $A_t\mu_{t-1} + B_t u_t$ wird beim EKF durch die nichtlineare Funktion $g(u_t, \mu_{t-1})$ selbst ersetzt, nicht durch $G_t$.</p>
+</div>
+
+<h3 id="kf-ekf">KF und EKF im Vergleich <span class="folie">F12–F26</span></h3>
+<table>
+  <thead><tr><th></th><th>Kalman Filter</th><th>Extended Kalman Filter</th></tr></thead>
+  <tbody>
+    <tr><td>Systemmodell</td><td>linear, $A_t\mu_{t-1} + B_t u_t$</td><td>nichtlinear, $g(u_t, \mu_{t-1})$</td></tr>
+    <tr><td>Messmodell</td><td>linear, $C_t\bar\mu_t$</td><td>nichtlinear, $h(\bar\mu_t)$</td></tr>
+    <tr><td>Kovarianz-Prediction</td><td>$A_t\Sigma_{t-1}A_t^T + R_t$</td><td>$G_t\Sigma_{t-1}G_t^T + R_t$</td></tr>
+    <tr><td>Kalman-Gain</td><td>mit $C_t$</td><td>mit $H_t$</td></tr>
+    <tr><td>Belief</td><td>exakt Gauß'sch</td><td>durch Linearisierung genähert Gauß'sch</td></tr>
+    <tr><td>Arbeitspunkt</td><td>nicht nötig</td><td>$\mu_{t-1}$ für $g$, $\bar\mu_t$ für $h$</td></tr>
+  </tbody>
+</table>
+
+<h3 id="ekf-algorithmus">EKF-Algorithmus <span class="folie">F26</span></h3>
+<div class="box formel">
+  <div class="box-title">Algorithmus · Extended_Kalman_filter($\mu_{t-1}, \Sigma_{t-1}, u_t, z_t$)</div>
+  $$\begin{aligned}
+  &1{:}\ \ \bar\mu_t = g(u_t, \mu_{t-1}) \\
+  &2{:}\ \ \bar\Sigma_t = G_t\,\Sigma_{t-1}\,G_t^T + R_t \\
+  &3{:}\ \ K_t = \bar\Sigma_t\,H_t^T\,(H_t\,\bar\Sigma_t\,H_t^T + Q_t)^{-1} \\
+  &4{:}\ \ \mu_t = \bar\mu_t + K_t\,(z_t - h(\bar\mu_t)) \\
+  &5{:}\ \ \Sigma_t = (I - K_t\,H_t)\,\bar\Sigma_t \\
+  &6{:}\ \ \text{return } \mu_t, \Sigma_t
+  \end{aligned}$$
+</div>
+
+<h2 id="ekfslam">EKF-SLAM mit bekannten Korrespondenzen <span class="folie">F28–F40</span></h2>
+<h3 id="ekfslam-kontext">Kontext und Ziel <span class="folie">F28</span><span class="pruef">★ Prüfung</span></h3>
+<p>Ein differentiell angetriebener mobiler Roboter nimmt Landmarken wahr. Jede Messung besteht aus Range, Bearing und Signatur.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Messung einer Landmarke</div>
+  $$z_t^i = (r_t^i,\ \phi_t^i,\ s_t^i)^T$$
+  <ul class="symbole">
+    <li>$r_t^i$ Range, Abstand von Landmarke $i$ zum Zeitpunkt $t$ in m</li>
+    <li>$\phi_t^i$ Bearing, Winkel zur Landmarke relativ zur Blickrichtung des Roboters in rad</li>
+    <li>$s_t^i$ Signatur der Landmarke</li>
+  </ul>
+</div>
+<p>Ziel ist SLAM mittels EKF. Geschätzt werden Roboterpose und Landmarkenpositionen, also eine Feature-basierte Karte. Basis dafür sind Odometrie und Landmarkensichtungen, also nur »positive« Informationen.</p>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Sterne auf F28 und F29</div>
+  <p>Die Sterne bei »Range*« und »Bearing*« auf F28 und bei »Geringe Komplexität*« auf F29 sind Fußnotenzeichen. Prüfungsrelevant sind beide Folien trotzdem, weil auch ihre Überschriften einen Stern tragen.</p>
+</div>
+
+<h3 id="ekfslam-vornach">Vor- und Nachteile <span class="folie">F29</span><span class="pruef">★ Prüfung</span></h3>
+<table>
+  <thead><tr><th>Vorteile</th><th>Nachteile</th></tr></thead>
+  <tbody>
+    <tr><td>Geringer Rechenaufwand</td><td>Benötigt Korrespondenz zwischen Messungen der gleichen Landmarke zu verschiedenen $t$</td></tr>
+    <tr><td>Geringe Komplexität (bezogen auf die State Estimation, ohne Feature Engineering und Matching)</td><td>Nicht robust gegenüber Fehlern bei der Datenzuordnung, hohe Unsicherheit führt wegen der Linearisierung zu Fehlern</td></tr>
+  </tbody>
+</table>
+<div class="box merk">
+  <div class="box-title">Vorteile EKF-SLAM BK <span class="anzahl">2</span></div>
+  <ol>
+    <li>Geringer Rechenaufwand</li>
+    <li>Geringe Komplexität (State Estimation)</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Nachteile EKF-SLAM BK <span class="anzahl">2</span></div>
+  <ol>
+    <li>Benötigt Korrespondenz zwischen Messungen der gleichen Landmarke zu verschiedenen Zeitpunkten</li>
+    <li>Nicht robust gegenüber Fehlern bei der Datenzuordnung (hohe Unsicherheit führt wegen Linearisierung zu Fehlern)</li>
+  </ol>
+</div>
+
+<h3 id="ekfslam-state">Datenrepräsentation <span class="folie">F30</span><span class="pruef">★ Prüfung</span></h3>
+<p>Der State wird zu einem kombinierten State $y_t$ aus Roboterpose $x_t$ und Landmarkeninformationen $m$.</p>
+<div class="box formel">
+  <div class="box-title">Formel · Kombinierter State</div>
+  $$y_t = \begin{pmatrix} x_t \\ m \end{pmatrix} = (x,\ y,\ \theta,\ m_{1,x},\ m_{1,y},\ s_1,\ \dots,\ m_{N_t,x},\ m_{N_t,y},\ s_{N_t})^T$$
+  <ul class="symbole">
+    <li>$x, y, \theta$ Roboterpose</li>
+    <li>$m_{j,x}, m_{j,y}, s_j$ Position und Signatur der Landmarke $j$</li>
+    <li>$N_t$ Anzahl einzigartiger, bereits wahrgenommener Landmarken</li>
+  </ul>
+  <p>Der State hat damit $3N_t + 3$ Einträge, die Kovarianz $\Sigma_t$ ist $(3N_t + 3) \times (3N_t + 3)$ groß.</p>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · »m … Messung«</div>
+  <p>F30 erklärt $m$ als »Messung«. Gemeint ist die Karte (map), also der Vektor aller Landmarkeninformationen. Messungen heißen $z$.</p>
+</div>
+<p>Der kombinierte State hat eine Folge. Es braucht die Matrizen $F_x$ und $F_{x,j}$. Sie bilden den kombinierten State $y_t$ auf das Motion Model ($F_x$) und auf das Measurement Model ($F_{x,j}$) ab.</p>
+
+<h3 id="ekfslam-fx">Jakobimatrix des Motion Models <span class="folie">F31</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · $F_x$ und $G_t$</div>
+  $$F_x = \begin{bmatrix} 1 & 0 & 0 & 0 \cdots 0 \\ 0 & 1 & 0 & 0 \cdots 0 \\ 0 & 0 & 1 & \underbrace{0 \cdots 0}_{3N_t} \end{bmatrix}$$
+  $$G_t = I + F_x^T \begin{bmatrix} 0 & 0 & -\frac{v_t}{\omega_t}\cos\theta_{t-1} + \frac{v_t}{\omega_t}\cos(\theta_{t-1} + \omega_t\Delta t) \\ 0 & 0 & -\frac{v_t}{\omega_t}\sin\theta_{t-1} + \frac{v_t}{\omega_t}\sin(\theta_{t-1} + \omega_t\Delta t) \\ 0 & 0 & 0 \end{bmatrix} F_x$$
+  <ul class="symbole">
+    <li>$F_x$ ist $3 \times (3N_t + 3)$ und wählt die Roboterpose aus dem State aus</li>
+    <li>$v_t, \omega_t$ lineare und angulare Geschwindigkeit, $\Delta t$ Zeitschritt</li>
+    <li>$I$ Einheitsmatrix der Größe $(3N_t + 3)$</li>
+  </ul>
+  <p>Nur die dritte Spalte des Roboterblocks ist ungleich null. Landmarken bewegen sich nicht, ihr Block in $G_t$ bleibt die Einheitsmatrix.</p>
+</div>
+
+<h3 id="ekfslam-fxj">Jakobimatrix des Measurement Models <span class="folie">F32–F33</span></h3>
+<div class="box formel">
+  <div class="box-title">Formel · $F_{x,j}$</div>
+  $$F_{x,j} = \begin{bmatrix} 1&0&0&0\cdots0&0&0&0&0\cdots0 \\ 0&1&0&0\cdots0&0&0&0&0\cdots0 \\ 0&0&1&0\cdots0&0&0&0&0\cdots0 \\ 0&0&0&\underbrace{0\cdots0}_{3j-3}&1&0&0&\underbrace{0\cdots0}_{3N_t-3j} \\ 0&0&0&0\cdots0&0&1&0&0\cdots0 \\ 0&0&0&0\cdots0&0&0&1&0\cdots0 \end{bmatrix}$$
+  <ul class="symbole">
+    <li>$F_{x,j}$ ist $6 \times (3N_t + 3)$ und wählt Roboterpose und Landmarke $j$ aus</li>
+    <li>$j = c_t^i$ aktueller Landmarkenindex zum Zeitpunkt $t$</li>
+  </ul>
+</div>
+<div data-viz="k3-fx" data-title="Fₓ und Fₓ,ⱼ zum Ausprobieren">Wähle die Anzahl der Landmarken $N_t$ und den Index $j$. Die Einsen in $F_x$ und $F_{x,j}$ sind farbig. Darunter steht der kombinierte State $y_t$. Blau ist der Roboterblock, orange der Block von Landmarke $j$. Ganz unten markiert das Raster der Kovarianz $\Sigma_t$ rot den $6\times6$-Teil, aus dem $H_t^i\bar\Sigma_t H_t^{iT}$ entsteht. Über den Kalman-Gain ändert die Korrektur trotzdem alle Einträge, weil Roboter und Landmarken korreliert sind.</div>
+
+<div class="box formel">
+  <div class="box-title">Formel · $H_t^i$ <span class="folie">F33</span></div>
+  $$q = (\delta_x, \delta_y)(\delta_x, \delta_y)^T = \delta_x^2 + \delta_y^2$$
+  $$H_t^i = \frac{1}{q}\begin{bmatrix} -\sqrt q\,\delta_x & -\sqrt q\,\delta_y & 0 & +\sqrt q\,\delta_x & +\sqrt q\,\delta_y & 0 \\ +\delta_y & -\delta_x & -q & -\delta_y & +\delta_x & 0 \\ 0 & 0 & 0 & 0 & 0 & q \end{bmatrix} F_{x,j}$$
+  <ul class="symbole">
+    <li>$\delta_x, \delta_y$ Differenz zwischen Landmarkenposition und Roboterposition (Folienwortlaut siehe Hinweis)</li>
+    <li>$q$ quadrierter Abstand Roboter zu Landmarke, $\sqrt q$ erwartete Range</li>
+    <li>Die ersten drei Spalten gehören zur Roboterpose, die letzten drei zur Landmarke $j$</li>
+  </ul>
+</div>
+<div class="box hinweis">
+  <div class="box-title">Hinweis · Was $\delta$ ist</div>
+  <p>F33 beschreibt $\delta_x, \delta_y$ als »Differenz zwischen gemessener und erwarteter Landmarkenposition«. Im Algorithmus auf F35 und in Probabilistic Robotics ist aber $\delta = (\bar\mu_{j,x} - \bar\mu_{t,x},\ \bar\mu_{j,y} - \bar\mu_{t,y})^T$. Das ist die geschätzte Landmarkenposition minus die geschätzte Roboterposition. Mit dieser Bedeutung ergeben $\sqrt q$ als Range und $\operatorname{atan2}(\delta_y, \delta_x) - \bar\mu_{t,\theta}$ als Bearing Sinn.</p>
+</div>
+
+<h3 id="ekfslam-algo">Algorithmus EKF_SLAM_known_correspondences <span class="folie">F34–F36</span></h3>
+<p>F34 und F35 zeigen den Algorithmus aus Probabilistic Robotics. Hier in eigener Schreibweise und vollständig.</p>
+<div class="box formel">
+  <div class="box-title">Prediction Step <span class="folie">F34</span></div>
+  $$\begin{aligned}
+  &2{:}\ \ F_x \text{ wie oben} \\
+  &3{:}\ \ \bar\mu_t = \mu_{t-1} + F_x^T \begin{pmatrix} -\frac{v_t}{\omega_t}\sin\mu_{t-1,\theta} + \frac{v_t}{\omega_t}\sin(\mu_{t-1,\theta} + \omega_t\Delta t) \\ \frac{v_t}{\omega_t}\cos\mu_{t-1,\theta} - \frac{v_t}{\omega_t}\cos(\mu_{t-1,\theta} + \omega_t\Delta t) \\ \omega_t\Delta t \end{pmatrix} \\
+  &4{:}\ \ G_t = I + F_x^T \begin{pmatrix} 0 & 0 & -\frac{v_t}{\omega_t}\cos\mu_{t-1,\theta} + \frac{v_t}{\omega_t}\cos(\mu_{t-1,\theta} + \omega_t\Delta t) \\ 0 & 0 & -\frac{v_t}{\omega_t}\sin\mu_{t-1,\theta} + \frac{v_t}{\omega_t}\sin(\mu_{t-1,\theta} + \omega_t\Delta t) \\ 0 & 0 & 0 \end{pmatrix} F_x \\
+  &5{:}\ \ \bar\Sigma_t = G_t\,\Sigma_{t-1}\,G_t^T + F_x^T\,R_t\,F_x
+  \end{aligned}$$
+  <p>$F_x^T R_t F_x$ bläst das Rauschen nur im Roboterblock auf. Die Landmarken werden nicht unsicherer, weil sie sich nicht bewegen.</p>
+</div>
+<div class="box formel">
+  <div class="box-title">Correction Step <span class="folie">F35</span></div>
+  $$\begin{aligned}
+  &6{:}\ \ Q_t = \operatorname{diag}(\sigma_r^2,\ \sigma_\phi^2,\ \sigma_s^2) \\
+  &7{:}\ \ \text{für alle beobachteten Features } z_t^i = (r_t^i, \phi_t^i, s_t^i)^T \\
+  &8{:}\ \ \quad j = c_t^i \\
+  &9{:}\ \ \quad \text{falls Landmarke } j \text{ noch nie gesehen} \\
+  &10{:}\ \quad\quad \begin{pmatrix} \bar\mu_{j,x} \\ \bar\mu_{j,y} \\ \bar\mu_{j,s} \end{pmatrix} = \begin{pmatrix} \bar\mu_{t,x} \\ \bar\mu_{t,y} \\ s_t^i \end{pmatrix} + \begin{pmatrix} r_t^i\cos(\phi_t^i + \bar\mu_{t,\theta}) \\ r_t^i\sin(\phi_t^i + \bar\mu_{t,\theta}) \\ 0 \end{pmatrix} \\
+  &12{:}\ \ \quad \delta = \begin{pmatrix} \delta_x \\ \delta_y \end{pmatrix} = \begin{pmatrix} \bar\mu_{j,x} - \bar\mu_{t,x} \\ \bar\mu_{j,y} - \bar\mu_{t,y} \end{pmatrix} \\
+  &13{:}\ \ \quad q = \delta^T\delta \\
+  &14{:}\ \ \quad \hat z_t^i = \begin{pmatrix} \sqrt q \\ \operatorname{atan2}(\delta_y, \delta_x) - \bar\mu_{t,\theta} \\ \bar\mu_{j,s} \end{pmatrix} \\
+  &15{:}\ \ \quad F_{x,j} \text{ wie oben} \\
+  &16{:}\ \ \quad H_t^i = \tfrac{1}{q}\,(\dots)\,F_{x,j} \text{ wie oben}
+  \end{aligned}$$
+</div>
+<div class="box formel">
+  <div class="box-title">Kalman-Gain und Update <span class="folie">F36</span><span class="pruef">★ Prüfung</span></div>
+  $$K_t^i = \bar\Sigma_t\,H_t^{iT}\,(H_t^i\,\bar\Sigma_t\,H_t^{iT} + Q_t)^{-1}$$
+  $$\bar\mu_t = \bar\mu_t + K_t^i\,(z_t^i - \hat z_t^i), \qquad \bar\Sigma_t = (I - K_t^i\,H_t^i)\,\bar\Sigma_t$$
+  <p>Die Schleife läuft über alle Messungen. Nach der letzten gilt $\mu_t = \bar\mu_t$ und $\Sigma_t = \bar\Sigma_t$.</p>
+  <ul class="symbole">
+    <li>$K_t^i$ Kalman-Gain für Messung $i$</li>
+    <li>$z_t^i - \hat z_t^i$ Innovation, das Bearing davon auf $(-\pi, \pi]$ normieren</li>
+  </ul>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Erwartete Messung $\hat z$ und $H_t^i$ (eigenes Beispiel)</div>
+  <p>Gegeben: geschätzte Roboterpose $\bar\mu_t = (1;\ 2;\ 90°)$, geschätzte Landmarke $\bar\mu_j = (4;\ 6)$ mit Signatur $s = 7$.</p>
+  <ol>
+    <li>Differenz $\delta = (4 - 1;\ 6 - 2) = (3;\ 4)$.</li>
+    <li>$q = 3^2 + 4^2 = 25$, also $\sqrt q = 5$.</li>
+    <li>Erwartete Messung $\hat z = (5;\ \operatorname{atan2}(4, 3) - 90°;\ 7) = (5\,\text{m};\ 53{,}13° - 90°;\ 7) = (5\,\text{m};\ -36{,}87°;\ 7)$. Die Landmarke liegt also rechts vor dem Roboter.</li>
+    <li>Niedrigdimensionaler Teil von $H$ mit $\sqrt q\,\delta_x = 15$, $\sqrt q\,\delta_y = 20$:
+      $$\frac{1}{25}\begin{bmatrix} -15 & -20 & 0 & 15 & 20 & 0 \\ 4 & -3 & -25 & -4 & 3 & 0 \\ 0 & 0 & 0 & 0 & 0 & 25 \end{bmatrix} = \begin{bmatrix} -0{,}6 & -0{,}8 & 0 & 0{,}6 & 0{,}8 & 0 \\ 0{,}16 & -0{,}12 & -1 & -0{,}16 & 0{,}12 & 0 \\ 0 & 0 & 0 & 0 & 0 & 1 \end{bmatrix}$$</li>
+  </ol>
+  <p>Kontrolle: Die erste Zeile ist der Einheitsvektor $\delta/\sqrt q = (0{,}6;\ 0{,}8)$. Fährt der Roboter auf die Landmarke zu, sinkt die Range. Dreht er sich um $+1$ rad, sinkt das Bearing um 1 rad, daher die $-1$.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Neue Landmarke initialisieren (eigenes Beispiel)</div>
+  <p>Gegeben: $\bar\mu_t = (2;\ 1;\ 90°)$, Messung $z = (r, \phi, s) = (3\,\text{m};\ -90°;\ 4)$, Landmarke noch nie gesehen.</p>
+  <ol>
+    <li>Winkel in Weltkoordinaten $\phi + \bar\mu_{t,\theta} = -90° + 90° = 0°$.</li>
+    <li>$\bar\mu_{j,x} = 2 + 3\cos 0° = 5$, $\bar\mu_{j,y} = 1 + 3\sin 0° = 1$, $\bar\mu_{j,s} = 4$.</li>
+  </ol>
+  <p>Die Landmarke liegt bei $(5;\ 1)$. Danach berechnet der Algorithmus für genau diese Landmarke $\hat z$. Beim ersten Sehen ist die Innovation daher null.</p>
+</div>
+<div class="box rechnen">
+  <div class="box-title">So rechnet man · Prediction mit dem Velocity Motion Model (eigenes Beispiel)</div>
+  <p>Gegeben: $\mu_{t-1} = (0;\ 0;\ 0°)$, $v_t = \pi/2\,$m/s, $\omega_t = \pi/2\,$rad/s, $\Delta t = 1\,$s. Damit ist $v/\omega = 1\,$m und $\omega\Delta t = 90°$.</p>
+  <ol>
+    <li>$\Delta x = -1\cdot\sin 0° + 1\cdot\sin 90° = 1$</li>
+    <li>$\Delta y = 1\cdot\cos 0° - 1\cdot\cos 90° = 1$</li>
+    <li>$\Delta\theta = 90°$, also $\bar\mu_t = (1;\ 1;\ 90°)$ für die Roboterpose. Landmarken bleiben gleich.</li>
+    <li>Jakobi-Einträge $G_{13} = -1\cdot\cos 0° + 1\cdot\cos 90° = -1$ und $G_{23} = -1\cdot\sin 0° + 1\cdot\sin 90° = 1$.</li>
+  </ol>
+  <p>Der Roboter fährt einen Viertelkreis mit Radius 1 m. Ein Fehler im Startwinkel verschiebt das Ziel um $G_{13} = -1$ in $x$ und $G_{23} = 1$ in $y$ je rad.</p>
+</div>
+
+<div data-viz="k3-ekf-slam" data-title="EKF-SLAM mit bekannten Korrespondenzen" data-badge="Simulation">Der Roboter (grau wahr, blau geschätzt) fährt eine Runde und sieht Landmarken mit bekannter ID im Sensorradius. Die Ellipsen zeigen die 2σ-Unsicherheit von Roboter und Landmarken. Ohne Messungen wächst die Roboterellipse. Jede Sichtung schrumpft sie wieder. Rechts ist die Korrelationsmatrix aus $\Sigma_t$. Nach einiger Zeit sind alle Landmarken untereinander korreliert. Kommt der Roboter zur ersten Landmarke zurück, schrumpfen alle Ellipsen zugleich. Zur Vereinfachung hat jede Landmarke nur $x$ und $y$, die Signatur entfällt, weil die Korrespondenz ohnehin bekannt ist.</div>
+
+<div data-viz="k3-zhat" data-title="Erwartete Messung ẑ und δ">Ziehe den Roboter (blau) oder die Landmarke (orange). Der Pfeil zeigt die Blickrichtung $\theta$, der Regler dreht den Roboter. Angezeigt werden $\delta$, $q$, die erwartete Range $\sqrt q$ und das erwartete Bearing $\operatorname{atan2}(\delta_y, \delta_x) - \theta$.</div>
+
+<h3 id="landmarken">Landmarkenerkennung <span class="folie">F37–F39</span><span class="pruef">★ Prüfung</span></h3>
+<p>EKF-SLAM BK basiert auf Landmarken und auf der Annahme, dass die Korrespondenz stimmt. Woher kommen also Landmarken mit sicherer Zuordnung?</p>
+<div class="box merk">
+  <div class="box-title">Lösungen zur Landmarkenerkennung <span class="anzahl">2</span> <span class="folie">F37–F38</span></div>
+  <ol>
+    <li>Künstliche Landmarken, z. B. ArUco Marker. Die Korrespondenz kommt über die ID.</li>
+    <li>Keypoints detektieren und Deskriptoren (Features) berechnen, dann die Korrespondenz mit einem Optimiser herstellen, z. B. OpenCV Brute Force Matcher (MVSR).</li>
+  </ol>
+</div>
+<div class="box merk">
+  <div class="box-title">Keypoint- und Feature-Extraction-Verfahren <span class="anzahl">3</span> <span class="folie">F38</span></div>
+  <ol>
+    <li>SIFT</li>
+    <li>ORB</li>
+    <li>Harris</li>
+  </ol>
+</div>
+<h3 id="scanmatching">Scan Matching <span class="folie">F39</span></h3>
+<p>Eine alternative Lösung zur Landmarkenermittlung nimmt den ganzen Scan als eine Landmarke für EKF-SLAM. Die Laserscans zu zwei Zeitpunkten werden überlagert. Die Transformation zwischen $\text{Scan}_\text{Erwartet}$ und $\text{Scan}_\text{Real}$ ergibt die Landmarkenpose.</p>
+<div class="box merk">
+  <div class="box-title">Ansätze für Scan Matching <span class="anzahl">2</span></div>
+  <ol>
+    <li>Mittels Optimiser (z. B. Adam)</li>
+    <li>Mittels Iterative Closest Point (ICP) Registration</li>
+  </ol>
+</div>
+
+<h3 id="sowhat">So What · eine einfache SLAM-Pipeline <span class="folie">F40</span><span class="pruef">★ Prüfung</span></h3>
+<p>F40 baut einen einfachen EKF-SLAM nur aus bereits gelernten Inhalten. Die Pfeile tragen die Daten, die zwischen den Blöcken fließen.</p>
+<div data-viz="k3-pipeline" data-title="Beispielhafte SLAM-Pipeline mit EKF-SLAM BK" data-badge="Ablauf">Klick auf »Nächster Schritt« zeigt die Datenflüsse der Reihe nach. Odometrie geht in die Prediction, der 2D-Laserscan in die Feature-Extraktion und ins Mapping. Aus Landmarken mit Korrespondenz korrigiert der EKF die Pose. Mit der korrigierten Pose und dem Laserscan entsteht das Occupancy Grid.</div>
+<div class="box merk">
+  <div class="box-title">Datenflüsse der Pipeline auf F40 <span class="anzahl">5</span></div>
+  <ol>
+    <li>Odometrie → EKF-SLAM Prediction → geschätzte neue Pose</li>
+    <li>2D Laserscan → SIFT Keypoints mit Deskriptoren → Landmarken</li>
+    <li>Landmarken → OpenCV Brute-Force Matching → Landmarken mit Korrespondenz</li>
+    <li>Geschätzte Pose und Landmarken mit Korrespondenz → EKF-SLAM BK Correction → korrigierte Roboterpose</li>
+    <li>Korrigierte Roboterpose und 2D Laserscan → Occupancy Grid Mapping → Occupancy Grid (2D)</li>
+  </ol>
+</div>
+
+<h2 id="kurzfragen">Kurzfragen</h2>
+<div class="kurzfragen">
+  <div class="kurzfrage"><div class="q">Welche drei Annahmen macht der Kalman Filter?</div><div class="reveal">Lineare Zustandsänderung plus Gauß'scher Fehler, lineare Messung plus Gauß'scher Fehler, normalverteilter Start-Belief $bel(x_0)$ mit $\mu_0$ und $\Sigma_0$.</div></div>
+  <div class="kurzfrage"><div class="q">Welche Arbeitspunkte nutzt der EKF für $g$ und für $h$?</div><div class="reveal">Für das Motion Model $g$ den letzten Mittelwert $\mu_{t-1}$, für das Measurement Model $h$ die unkorrigierte Schätzung $\bar\mu_t$.</div></div>
+  <div class="kurzfrage"><div class="q">Wie groß ist der State bei 10 Landmarken mit Signatur?</div><div class="reveal">$3\cdot 10 + 3 = 33$ Einträge. Die Kovarianz hat $33 \times 33 = 1089$ Einträge.</div></div>
+  <div class="kurzfrage"><div class="q">Was bewirkt ein großes $Q_t$ im Kalman-Gain?</div><div class="reveal">Der Klammerausdruck wird groß, $K_t$ wird klein. Der Messung wird wenig vertraut und die Schätzung bleibt nahe an der Prediction.</div></div>
+  <div class="kurzfrage"><div class="q">Warum erscheint bei $\bar\Sigma_t$ im EKF-SLAM $F_x^T R_t F_x$ statt $R_t$?</div><div class="reveal">$R_t$ ist $3\times3$ und gilt nur für die Roboterpose. $F_x^T R_t F_x$ bettet es in die große Kovarianz ein. Die Landmarkenblöcke bekommen kein Bewegungsrauschen.</div></div>
+  <div class="kurzfrage"><div class="q">Welche Komplexität hat die Matrix-Umkehrung im Kalman-Gain laut F15?</div><div class="reveal">Annähernd kubisch, $O(k^{2.4})$ je Iteration, mit $k$ der Dimension des Measurement-Vektors.</div></div>
+  <div class="kurzfrage"><div class="q">Nenne zwei Wege zu Landmarken mit Korrespondenz.</div><div class="reveal">Künstliche Landmarken wie ArUco Marker mit ID, oder Keypoints mit Deskriptoren (SIFT, ORB, Harris) und Matching, z. B. mit dem OpenCV Brute Force Matcher.</div></div>
+</div>
+<p><a class="btn" href="../fragen.html#k3">Alle Fragen zu Kapitel 3 üben →</a></p>
+
+<div class="footer">Zusammenfassung von Foliensatz 3 (Schwaiger). Folienangaben beziehen sich auf die Nummer in der Fußzeile. Algorithmen nach Probabilistic Robotics (Thrun, Burgard, Fox) in eigener Schreibweise. Eigene Ergänzungen sind violett markiert.</div>
+</main>
+</div>
+<script src="../vendor/katex/katex.min.js"></script>
+<script src="../vendor/katex/contrib/auto-render.min.js"></script>
+<script src="../assets/core.js"></script>
+<script src="../assets/viz/k3.js"></script>
+</body>
+</html>

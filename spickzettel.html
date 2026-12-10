@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spickzettel-Baukasten · EAR Prüfung</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f7b8a'/%3E%3Ctext x='16' y='22' font-size='16' font-family='sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body data-page="spick" data-root="">
+<div class="page wide">
+<main>
+<div class="kicker no-print">Hilfszettel vorbereiten</div>
+<h1 class="no-print">Spickzettel-Baukasten</h1>
+<p class="lead no-print">Erlaubt sind höchstens 4 handschriftlich beschriebene A4-Blätter, beidseitig. Das sind 8 Seiten. Hier wählst du Blöcke aus, verteilst sie auf die Seiten und siehst, ob alles passt. Die Vorschau ist eine Vorlage zum Abschreiben.</p>
+<div class="box hinweis no-print">
+  <div class="box-title">Wichtig</div>
+  <ul>
+    <li><strong>Nur handschriftlich.</strong> Ein Ausdruck dieser Seite ist in der Klausur nicht erlaubt.</li>
+    <li><strong>Keine Übereinstimmung mit anderen Zetteln.</strong> Die Seite ist öffentlich. Übernimm die Vorlage nicht 1:1, sondern wähle selbst aus, stelle um, kürze und formuliere in eigenen Worten.</li>
+    <li>Kein Taschenrechner erlaubt. Lohnend sind deshalb Rechenrezepte, Wertetabellen (sin, cos, Wurzeln, Logarithmen) und Matrixformen, die du in der Klausur nur noch einsetzen musst.</li>
+  </ul>
+</div>
+<div class="sp-layout">
+  <div class="sp-panel no-print" id="panel"></div>
+  <div class="sp-pages" id="seiten"></div>
+</div>
+</main>
+</div>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/contrib/auto-render.min.js"></script>
+<script src="assets/core.js"></script>
+<script src="data/spick-k1.js"></script>
+<script src="data/spick-k2.js"></script>
+<script src="data/spick-k3.js"></script>
+<script src="data/spick-k5.js"></script>
+<script src="data/spick-k6.js"></script>
+<script src="data/spick-k7.js"></script>
+<script src="data/spick-k8.js"></script>
+<script>
+(function () {
+  "use strict";
+  const KEY = "ear-spickzettel-v1";
+  const SEITEN = 8;
+  const bloecke = (window.SPICK || []).slice().sort((a, b) => a.k - b.k);
+  const standard = () => {
+    const s = {};
+    bloecke.forEach((b) => { s[b.id] = { an: b.an !== false, seite: b.seite || 1 }; });
+    return s;
+  };
+  let wahl = Object.assign(standard(), MV.load(KEY, {}));
+  const panel = document.getElementById("panel");
+  const seiten = document.getElementById("seiten");
+
+  function speichern() { MV.save(KEY, wahl); }
+
+  function baueSeiten() {
+    seiten.innerHTML = "";
+    for (let s = 1; s <= SEITEN; s++) {
+      const cols = MV.el("div", { class: "sp-cols" });
+      bloecke.filter((b) => wahl[b.id] && wahl[b.id].an && Number(wahl[b.id].seite) === s).forEach((b) => {
+        cols.appendChild(MV.el("div", { class: "sp-block", html: "<h4>K" + b.k + " · " + b.titel + "</h4>" + b.html }));
+      });
+      const page = MV.el("div", { class: "sp-page", id: "seite-" + s }, [cols, MV.el("span", { class: "sp-nr", text: "Blatt " + Math.ceil(s / 2) + (s % 2 ? " vorne" : " hinten") + " · Seite " + s })]);
+      seiten.appendChild(page);
+    }
+    MV.renderMath(seiten);
+    requestAnimationFrame(pruefeVoll);
+  }
+
+  /* Seite ist voll, wenn die Spalten über die Breite hinauslaufen. */
+  function pruefeVoll() {
+    const voll = [];
+    seiten.querySelectorAll(".sp-page").forEach((p, i) => {
+      const c = p.querySelector(".sp-cols");
+      const zuViel = c.scrollWidth > c.clientWidth + 2;
+      p.classList.toggle("voll", zuViel);
+      if (zuViel) voll.push(i + 1);
+    });
+    status.textContent = voll.length ? "Zu voll: Seite " + voll.join(", ") + ". Blöcke verschieben oder abwählen." : "Alle Seiten passen.";
+    status.className = voll.length ? "erg-no" : "erg-ok";
+  }
+
+  const status = MV.el("p", { class: "erg-ok" });
+  function bauePanel() {
+    panel.innerHTML = "";
+    const knoepfe = MV.el("div", { class: "frage-actions" });
+    MV.button(knoepfe, "Drucken", () => window.print(), "small primary");
+    MV.button(knoepfe, "Standard", () => { wahl = standard(); speichern(); bauePanel(); baueSeiten(); }, "small");
+    MV.button(knoepfe, "Alle ab", () => { bloecke.forEach((b) => { wahl[b.id].an = false; }); speichern(); bauePanel(); baueSeiten(); }, "small");
+    panel.appendChild(knoepfe);
+    panel.appendChild(status);
+    let lastK = null;
+    bloecke.forEach((b) => {
+      if (b.k !== lastK) { panel.appendChild(MV.el("div", { class: "sp-k", text: "Kapitel " + b.k })); lastK = b.k; }
+      const cb = MV.el("input", { type: "checkbox", "aria-label": b.titel });
+      cb.checked = wahl[b.id].an;
+      cb.addEventListener("change", () => { wahl[b.id].an = cb.checked; speichern(); baueSeiten(); });
+      const sel = MV.el("select", { "aria-label": "Seite für " + b.titel }, Array.from({ length: SEITEN }, (_, i) => MV.el("option", { value: String(i + 1), text: "S. " + (i + 1) })));
+      sel.value = String(wahl[b.id].seite);
+      sel.addEventListener("change", () => { wahl[b.id].seite = Number(sel.value); speichern(); baueSeiten(); });
+      panel.appendChild(MV.el("label", { class: "sp-row" }, [cb, MV.el("span", { text: b.titel }), sel]));
+    });
+  }
+
+  bauePanel();
+  baueSeiten();
+  window.addEventListener("resize", () => requestAnimationFrame(pruefeVoll));
+})();
+</script>
+</body>
+</html>
