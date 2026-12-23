@@ -153,5 +153,17 @@ window.FRAGEN.push(
     richtig: [0, 2, 3],
     antwort: String.raw`Richtig sind a, c und d. b ist falsch, $F_x$ wendet die Bewegung nur auf die Roboterpose an. e ist falsch, bei bekannten Korrespondenzen ist $c_t^i$ gegeben. Erst in Kapitel 5 wird sie geschätzt.`,
     bewertung: "Punkte nur bei genau a, c und d."
+  },
+  {
+    id: "k3-23", k: 3, typ: "erklaeren", folie: "F23", stern: true,
+    frage: "Schreibe die beiden Gleichungen der EKF-Schätzung (ohne Korrektur) an und erkläre $u_t$, $g$, $G_t$ und $R_t$.",
+    antwort: String.raw`$$\bar\mu_t = g(u_t, \mu_{t-1})$$ $$\bar\Sigma_t = G_t\,\Sigma_{t-1}\,G_t^T + R_t$$<ul><li>$u_t$ ist der Control-Vektor.</li><li>$g$ ist das Motion Model.</li><li>$G_t$ ist die Jakobimatrix des Motion Models.</li><li>$R_t$ ist die Prediction-Kovarianz.</li></ul>`,
+    bewertung: "Beide Gleichungen und alle vier Symbole."
+  },
+  {
+    id: "k3-24", k: 3, typ: "erklaeren", folie: "F36", stern: true,
+    frage: "Gib die drei Gleichungen für Kalman-Gain und Update im EKF-SLAM BK an. Was bedeutet $z_t^i - \\hat z_t^i$?",
+    antwort: String.raw`$$K_t^i = \bar\Sigma_t H_t^{iT}\left(H_t^i\bar\Sigma_t H_t^{iT} + Q_t\right)^{-1}$$ $$\bar\mu_t = \bar\mu_t + K_t^i\,(z_t^i - \hat z_t^i)$$ $$\bar\Sigma_t = (I - K_t^i H_t^i)\,\bar\Sigma_t$$<p>$z_t^i - \hat z_t^i$ ist die Differenz zwischen gemessener und erwarteter Messung der Landmarke. Die Gleichungen werden für jede wahrgenommene Landmarke $i$ einmal ausgeführt.</p>`,
+    bewertung: "Alle drei Gleichungen und die Bedeutung der Differenz."
   }
 );

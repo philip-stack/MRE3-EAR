@@ -80,7 +80,7 @@ window.FOLIEN.push(
     k: 6, n: 18, stern: true, titel: "Front-End: der Graph",
     kern: "Kanten kommen aus der Odometrie oder aus einer virtuellen Messung zwischen zwei Posen.",
     erkl: String.raw`<p>Zwei Kantenarten gibt es.</p><ul><li><strong>Odometrie</strong> $x_i \oplus u_i \to x_j$. Verbindet aufeinanderfolgende Posen.</li><li><strong>Virtuelle Beschränkung</strong> $x_i \oplus z_{ij} \to x_j$. Entsteht, wenn zwei Posen dasselbe gesehen haben.</li></ul><p>»Virtuell« heißt sie, weil kein Sensor direkt von Pose zu Pose misst. Man berechnet sie aus dem Vergleich zweier Scans.</p><p>Das Front-End speichert die rohen Beobachtungen und alle Constraints. So kann man später neu bewerten.</p>`,
-    merk: ["Graph mit $n$ Knoten $x_{1:n}$ als Basis der globalen Optimierung", "Zwei Kantenarten mit Formeln", "Begriff virtuelle Messung erklären", "Speicherung roher Daten"]
+    merk: ["Graph mit $n$ Knoten $x_{1:n}$ als Basis der globalen Optimierung", "Zwei Kantenarten mit Formeln", "Begriff virtuelle Messung erklären", "Speicherung roher Daten", "Gespeichert werden auch Constraints zwischen Posen und Landmarken (Sensormessungen und Bewegungsinformationen)"]
   },
   {
     k: 6, n: 19, stern: true, titel: "Einschränkung des Hypothesenraums",
@@ -147,7 +147,7 @@ window.FOLIEN.push(
     k: 6, n: 30, stern: true, titel: "Back-End: Optimierung",
     kern: "Gesucht ist x*, das die gewichtete Fehlersumme F(x) minimiert.",
     erkl: String.raw`<p>$$F(x) = \sum e_{ij}^T\,\Omega_{ij}\,e_{ij}$$ $$x^* = \arg\min_x F(x)$$</p><p>Jeder Fehler wird quadriert und mit $\Omega$ gewichtet. Eine sichere Kante mit großem $\Omega$ zählt viel, eine unsichere wenig.</p><p>1D-Beispiel. Fehler $0{,}5$ und $-1$ mit $\Omega = 4$ und $\Omega = 1$ ergeben $F = 4 \cdot 0{,}25 + 1 \cdot 1 = 2$.</p>`,
-    merk: ["$F(x)$ und $x^*$ mit allen Symbolen", "Rolle von $\\Omega_{ij}$ als Gewicht", "$F(x)$ für kleine Graphen berechnen"]
+    merk: ["$F(x)$ und $x^*$ mit allen Symbolen", "Rolle von $\\Omega_{ij}$ als Gewicht", "$F(x)$ für kleine Graphen berechnen", "Knotenpositionen werden unter Berücksichtigung aller Beschränkungen angepasst, das verbessert Kartengenauigkeit und Positionsbestimmung"]
   },
   {
     k: 6, n: 31, stern: true, titel: "Kompletter Pose Graph",

@@ -5,7 +5,7 @@ window.FOLIEN.push(
     k: 8, n: 4, stern: true, titel: "Foundation Models: Einführung",
     kern: "Einmal riesig vortrainieren, dann für viele Aufgaben verwenden.",
     erkl: String.raw`<p>Klassisch baut man für jede Aufgabe ein eigenes Netz. Das hat drei Probleme. Training von null ist teuer, für die Zieldomäne fehlen oft annotierte Daten, und alle Modelle lernen dieselbe Welt immer wieder neu.</p><p>Ein Foundation Model ist wie eine gute Allgemeinbildung. Wer sie hat, lernt einen neuen Beruf schneller. Das Ziel sind <strong>universelle Repräsentationen</strong>.</p>`,
-    merk: ["Drei Probleme: Aufwand, fehlende annotierte Daten, Redundanz", "Lösung: gleiche Semantik für viele Aufgaben, Vortraining auf riesigen und vielfältigen Datensätzen", "Ziel: universelle Repräsentationen"]
+    merk: ["Drei Probleme: Aufwand, fehlende annotierte Daten, Redundanz", "Lösung: gleiche Semantik für viele Aufgaben, Vortraining auf riesigen und vielfältigen Datensätzen", "Ziel: universelle Repräsentationen", "Training von Grund auf ist rechenintensiv, datenintensiv und langwierig"]
   },
   {
     k: 8, n: 5, titel: "Latenter Raum",
@@ -56,7 +56,7 @@ window.FOLIEN.push(
     k: 8, n: 12, stern: true, titel: "SLAM als Lösung",
     kern: "Aus vielen Blickwinkeln gemittelt, werden unscharfe Features scharf.",
     erkl: String.raw`<p>Ein einzelnes Bild ist verrauscht. SLAM kennt die Pose jedes Bildes und weiß dadurch, welche Pixel denselben Punkt der Welt zeigen. Bringt man ihre Features zusammen, mittelt sich das Rauschen weg.</p><p>Der Nachteil ist der Speicher. Ein Karteneintrag hatte bisher 1 Wert für die Belegung und 3 für die Farbe. Jetzt kommen 512 dazu, zusammen <strong>516 Werte</strong>. Darum braucht man optimierte Kartendarstellungen.</p>`,
-    merk: ["Idee: geometrische Übereinstimmung aus mehreren Blickwinkeln", "Vorteil: geometrisch konsistente Einbettung von Semantik", "$p_{occ} \\in \\mathbb R^1$, $p_{rgb} \\in \\mathbb R^3$, $p_{feat} \\in \\mathbb R^{512}$", "Speicherbedarf einer Karte ausrechnen"]
+    merk: ["Idee: geometrische Übereinstimmung aus mehreren Blickwinkeln", "Vorteil: geometrisch konsistente Einbettung von Semantik", "$p_{occ} \\in \\mathbb R^1$, $p_{rgb} \\in \\mathbb R^3$, $p_{feat} \\in \\mathbb R^{512}$", "Speicherbedarf einer Karte ausrechnen", "Nachteil: hohe Komplexität und benötigte Rechenleistung"]
   },
   {
     k: 8, n: 13, titel: "VLM-Karten in NeRF (LERF)",
@@ -140,7 +140,7 @@ window.FOLIEN.push(
     k: 8, n: 27, stern: true, titel: "EAR: So What?",
     kern: "Gelernte Modelle übernehmen vieles, aber für Sicherheit und Nachvollziehbarkeit braucht es weiterhin SLAM.",
     erkl: String.raw`<p><strong>VLA-Modelle</strong> gehen direkt vom Satz zur Bewegung. »Räum den Tisch ab« wird zu Stellgrößen, ohne ausdrückliche Karte dazwischen.</p><p>»Wozu dann noch SLAM?« hat zwei Antworten. Manchmal <em>ist</em> die Karte das Ziel, etwa bei Search and Rescue. Und vollständig gelernte Systeme geben keine Sicherheits- und Robustheitsgarantien.</p><p>Dazu kommt das Recht. Der <strong>EU AI Act</strong> verlangt bei Hochrisiko-AI Dokumentation, Monitoring und Safety. Entscheidungen müssen nachvollziehbar sein, und es braucht Fallback-Strategien.</p>`,
-    merk: ["Definition VLA: Textinstruktion auf Roboter-Stellgrößen", "Zwei Gründe für SLAM", "EU AI Act: Pflichten (Dokumentation, Monitoring, Safety) sowie Interpretierbarkeit, Robustheit, Fallback"],
+    merk: ["Definition VLA: Textinstruktion auf Roboter-Stellgrößen", "Zwei Gründe für SLAM", "EU AI Act: Pflichten (Dokumentation, Monitoring, Safety) sowie Interpretierbarkeit, Robustheit, Fallback", "Verschmelzung von SLAM, Planung und Regelung in gemeinsamen Kartenrepräsentationen", "Implizites Reasoning über die Umgebung im latenten Raum"],
     achtung: "Die Folie setzt autonome Roboter mit Hochrisiko-AI gleich. Rechtlich hängt die Einstufung vom konkreten Einsatz ab."
   }
 );

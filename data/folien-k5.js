@@ -93,7 +93,7 @@ window.FOLIEN.push(
     k: 5, n: 20, stern: true, titel: "Maximum Likelihood Data Association",
     kern: "Nimm die Landmarke, unter der die Messung am wahrscheinlichsten ist.",
     erkl: String.raw`<p>$$j^* = \arg\max_j\ \frac{1}{\sqrt{(2\pi)^k\,|S_j|}}\exp\left(-\tfrac12 d_j^2\right)$$</p><p>Im Exponenten steckt wieder die Mahalanobis-Distanz. Der Unterschied zu NN ist der Vorfaktor mit $|S_j|$. Eine sehr unsichere Landmarke hat eine breite, <strong>flache</strong> Glocke. Sie passt zu allem ein bisschen, aber zu nichts richtig. MLDA bestraft das, NN nicht.</p><p>Deshalb können beide verschieden wählen, wenn die $S_j$ verschieden groß sind.</p>`,
-    merk: ["Formel, $\\arg\\max$ statt $\\arg\\min$", "$k$ = Dimension der Messung", "Unterschied zu NN: Vorfaktor mit $|S_j|$", "Zum Rechnen vergleicht man $\\ln|S_j| + d_j^2$, der kleinste Wert gewinnt (eigene Ergänzung)"]
+    merk: ["Formel, $\\arg\\max$ statt $\\arg\\min$", "$k$ = Dimension der Messung", "Unterschied zu NN: Vorfaktor mit $|S_j|$", "Zum Rechnen vergleicht man $\\ln|S_j| + d_j^2$, der kleinste Wert gewinnt (eigene Ergänzung)", "NN und MLDA sind oft ähnlich, MLDA berücksichtigt die Likelihood aber explizit"]
   },
   {
     k: 5, n: 21, titel: "MLDA: Vor- und Nachteile",
@@ -118,13 +118,13 @@ window.FOLIEN.push(
     k: 5, n: 25, stern: true, titel: "SCNN: Vor- und Nachteile",
     kern: "Genauer als NN, dafür langsamer.",
     erkl: String.raw`<p>Eine einzelne Fehlmessung fällt auf, weil sie nicht zum Rest passt. Darum ist SCNN robuster gegen <strong>temporäre</strong> Fehlmessungen. Der Preis ist $O(N^2)$ und eine mögliche Verzögerung.</p>`,
-    merk: ["Vorteile: verbesserte Zuordnungsgenauigkeit, robust gegen temporäre Fehlmessungen", "Nachteile: $O(N^2)$, mögliche Verzögerung in Echtzeit"]
+    merk: ["Vorteile: verbesserte Zuordnungsgenauigkeit, robust gegen temporäre Fehlmessungen", "Nachteile: $O(N^2)$, mögliche Verzögerung in Echtzeit", "$O(N^2)$ heißt laut Folie: ungeeignet für Echtzeitanwendungen"]
   },
   {
     k: 5, n: 27, stern: true, titel: "MHDA: Grundidee",
     kern: "Wenn du unsicher bist, entscheide dich noch nicht, sondern behalte mehrere Möglichkeiten.",
     erkl: String.raw`<p>Wie ein Ermittler mit mehreren Verdächtigen. Jeder neue Hinweis macht manche wahrscheinlicher und andere unwahrscheinlicher. Irgendwann bleibt einer übrig.</p><p>Die zentrale Annahme lautet, dass sich die richtige Hypothese in <strong>Zukunft</strong> zeigt. Bis dahin wird jede Hypothese im EKF-SLAM mitgeführt und bewertet.</p>`,
-    merk: ["Messrauschen und Clutter über die Zeit bewältigen", "Mehrere Hypothesen bzw. Roboterposen beibehalten", "Aktualisieren und bewerten in EKF-SLAM", "Annahme: richtige Hypothese zeigt sich in Zukunft"]
+    merk: ["Messrauschen und Clutter über die Zeit bewältigen", "Mehrere Hypothesen bzw. Roboterposen beibehalten", "Aktualisieren und bewerten in EKF-SLAM", "Annahme: richtige Hypothese zeigt sich in Zukunft", "Besonders nützlich in komplexen oder dynamischen Umgebungen"]
   },
   {
     k: 5, n: 28, titel: "Hypothesenerstellung",
@@ -142,7 +142,7 @@ window.FOLIEN.push(
     k: 5, n: 31, stern: true, titel: "Multiple Hypothesis Tracking",
     kern: "MHT organisiert die Hypothesen als Baum, der mit jedem Zeitschritt wächst und beschnitten wird.",
     erkl: String.raw`<p>Lies das Bild von oben nach unten. $T_0$ bis $T_4$ sind Zeitschritte. Jeder Knoten ist eine Hypothese, jede Verzweigung eine Mehrdeutigkeit.</p><ul><li><strong>Blau</strong> ist der derzeit wahrscheinlichste Pfad.</li><li><strong>Rot gestrichelt</strong> sind verworfene Äste.</li><li><strong>Schwarz</strong> sind Alternativen, die noch leben.</li></ul><p>Ein Pfad von oben bis unten ist eine vollständige Geschichte, wie alle Messungen zugeordnet wurden.</p>`,
-    merk: ["Baum zeichnen und Farben erklären", "MHDA ist die Grundlage, meist mit Murty oder Derivaten des ungarischen Algorithmus", "Vorteil in hochdynamischen Umgebungen", "Wachstum: bei 2 Ästen pro Schritt $2^t$ Blätter"]
+    merk: ["Baum zeichnen und Farben erklären", "MHDA ist die Grundlage, meist mit Murty oder Derivaten des ungarischen Algorithmus", "Vorteil in hochdynamischen Umgebungen", "Wachstum: bei 2 Ästen pro Schritt $2^t$ Blätter", "Schreibweise: Hypothesenbaum $= \\{H_1, \\dots, H_n\\}$, Bewertung$(H_i) = f(H_i)$"]
   },
   {
     k: 5, n: 32, titel: "Murty's Algorithmus",

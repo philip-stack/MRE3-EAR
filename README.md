@@ -11,7 +11,7 @@ Folienerklärungen, Skript mit interaktiven Visualisierungen, Fragenkatalog, Mer
 |---|---|
 | Folien erklärt | 200 Folien in einfachen Worten, mit Prüfungswissen, passenden Fragen, Selbsttest und Lernstand |
 | Skript | 7 Kapitel (Foliensätze 1, 2, 3, 5, 6, 7, 8), 44 interaktive Visualisierungen |
-| Fragenkatalog | 154 Fragen mit Musterantworten, Folienangabe und Bewertungshinweis, 98 davon zu Prüfungsfolien ★ |
+| Fragenkatalog | 157 Fragen mit Musterantworten, Folienangabe und Bewertungshinweis, 101 davon zu Prüfungsfolien ★ |
 | Merklisten-Trainer | 103 Aufzählungen mit genauer Anzahl, eigene Antwort neben der Folienfassung |
 | Rechentrainer | 50 Aufgabentypen mit Zufallszahlen, von Hand rechenbar, mit Ergebnisprüfung und Rechenweg |
 | Formelblatt | 122 Formeln, druckbar, mit Abfragemodus |

@@ -154,5 +154,11 @@ window.FRAGEN.push(
     richtig: [0, 2, 3],
     antwort: String.raw`Richtig sind a, c und d. b ist falsch, Murty erweitert den ungarischen Algorithmus. e ist falsch, MHT verwaltet einen Baum mit mehreren Hypothesen und beschneidet ihn nur durch Pruning.`,
     bewertung: "Punkte nur bei genau a, c und d."
+  },
+  {
+    id: "k5-23", k: 5, typ: "erklaeren", folie: "F34", stern: true,
+    frage: "Beschreibe den Algorithmus zur Hypothesenerstellung nach Murty laut F34. Was sind Eingaben und Ausgabe, und wozu dient die Prioritätswarteschlange?",
+    antwort: String.raw`<p>Eingaben sind die vorherigen Hypothesen $H_{t-1}$ und die neuen Beobachtungen $z_t$. Ausgabe sind die neuen Hypothesen $H_t$.</p><ol><li>$Q$ als Prioritätswarteschlange initialisieren.</li><li>Für jede Hypothese $H_{t-1,i}$ und jede Beobachtung $z_{t,j}$ eine neue Hypothese $H_{neu}$ generieren.</li><li>$\text{Score}(H_{neu})$ berechnen.</li><li>$H_{neu}$ nach dem Score in $Q$ einfügen.</li><li>$H_t$ sind die besten $K$ Hypothesen aus $Q$.</li></ol><p>Die Warteschlange hält die Hypothesen nach Score sortiert. So lassen sich am Ende die besten $K$ direkt entnehmen.</p>`,
+    bewertung: "Eingaben, Ausgabe, beide Schleifen, Score und Best-K."
   }
 );

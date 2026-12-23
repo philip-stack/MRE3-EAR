@@ -36,7 +36,7 @@ window.FOLIEN.push(
     k: 7, n: 10, stern: true, titel: "PGO mit PyTorch: Konzepte",
     kern: "PyTorch schreibt jede Rechnung mit und kann dadurch alle Ableitungen selbst berechnen.",
     erkl: String.raw`<p>Bisher musste man Jakobimatrizen von Hand herleiten. Hier entfällt das.</p><ul><li><strong>Tensoren</strong> sind die Datenstruktur für Skalar, Vektor und Matrix.</li><li><strong>Rechen-Graph</strong> ist die Aufzeichnung aller Operationen.</li><li><strong>Auto-Differenzierung</strong> geht diesen Graphen rückwärts durch und wendet die Kettenregel an.</li><li><strong>GPU</strong> beschleunigt alles.</li></ul>`,
-    merk: ["Vier Schlüsselkonzepte", "Vorteile: keine manuelle Gradienten-Herleitung, eingebaute Optimierer (SGD, Adam), De-facto-Standard, Lie-Gruppen möglich", "Unterschied Rechen-Graph (Operationen) und Pose Graph (Posen)"],
+    merk: ["Vier Schlüsselkonzepte", "Vorteile: keine manuelle Gradienten-Herleitung, eingebaute Optimierer (SGD, Adam), De-facto-Standard, Lie-Gruppen möglich", "Unterschied Rechen-Graph (Operationen) und Pose Graph (Posen)", "Auto-Differenzierung ist auch auf den EKF anwendbar, nötig für optimierungsbasierte Kinematik, Regelungstechnik und SLAM"],
     achtung: "Die Folie spricht von »Native Lineare Optimierung«. SGD und Adam sind Gradientenverfahren und nicht auf lineare Probleme beschränkt."
   },
   {
@@ -192,6 +192,6 @@ window.FOLIEN.push(
     k: 7, n: 36, stern: true, titel: "Semantic SLAM: So What?",
     kern: "Semantik macht Roboter flexibler, scheitert aber oft an fehlenden Trainingsdaten.",
     erkl: String.raw`<p>Semantik reduziert Mehrdeutigkeiten. Zwei gleich geformte Objekte lassen sich unterscheiden, wenn eines ein Baum und das andere ein Mast ist. Das hilft auch der Datenassoziation aus Kapitel 5.</p><p>Die Schwäche ist, dass die Modelle nur in der Welt gut sind, die sie kennen (<strong>domänensensitiv</strong>). Ein Netz aus Stadtbildern versagt im Wald, und beschriftete Walddaten gibt es kaum.</p><p>Das ist die Motivation für <strong>Foundation Models</strong>. Riesige, vielfältige Vortrainingsdaten gleichen den Mangel aus. Zero-Shot heißt, dass es ohne zusätzliche Beispiele funktioniert.</p>`,
-    merk: ["Vorteile für Robustheit, Planung und Regelung", "Zwei Limitierungen: datengetrieben und domänensensitiv, fehlende annotierte Daten", "Motivation für Foundation Models, Begriffe Zero-Shot und Few-Shot"]
+    merk: ["Vorteile für Robustheit, Planung und Regelung", "Zwei Limitierungen: datengetrieben und domänensensitiv, fehlende annotierte Daten", "Motivation für Foundation Models, Begriffe Zero-Shot und Few-Shot", "Semantische Karten erlauben kontextbewusste Navigation und Interaktion, vorteilhaft in dynamischen, unstrukturierten Umgebungen"]
   }
 );

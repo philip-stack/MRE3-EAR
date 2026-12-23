@@ -139,7 +139,7 @@ window.FOLIEN.push(
     k: 3, n: 29, stern: true, titel: "EKF-SLAM BK: Vor- und Nachteile",
     kern: "Einfach und schnell, aber eine einzige falsche Zuordnung kann alles verderben.",
     erkl: String.raw`<p>Bekannte Korrespondenz heißt, dass man bei jeder Messung weiß, welche Landmarke es war. Das macht den Algorithmus einfach.</p><p>Verwechselt man zwei Landmarken, dann korrigiert der Filter mit voller Überzeugung in die falsche Richtung. Er hat keine Möglichkeit, das später zurückzunehmen.</p>`,
-    merk: ["Vorteile: geringer Rechenaufwand, geringe Komplexität (nur auf State Estimation bezogen)", "Nachteile: braucht Korrespondenz über verschiedene $t$, nicht robust gegen Fehler bei der Datenzuordnung"]
+    merk: ["Vorteile: geringer Rechenaufwand, geringe Komplexität (nur auf State Estimation bezogen)", "Nachteile: braucht Korrespondenz über verschiedene $t$, nicht robust gegen Fehler bei der Datenzuordnung", "Zusatz der Folie: hohe Unsicherheit führt wegen der Linearisierung zu Fehlern"]
   },
   {
     k: 3, n: 30, stern: true, titel: "Datenrepräsentation: kombinierter State",
