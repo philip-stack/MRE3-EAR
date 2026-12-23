@@ -529,10 +529,7 @@
     return out;
   }
 
-  // Bilder liegen nur lokal. Online wird nicht gesucht, das vermeidet 404-Meldungen.
-  const FOLIEN_ONLINE = false;
   function folienDa(k, cb) {
-    if (!FOLIEN_ONLINE && location.protocol !== "file:" && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { cb(false); return; }
     const img = new Image();
     img.onload = () => cb(true);
     img.onerror = () => cb(false);

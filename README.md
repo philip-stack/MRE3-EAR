@@ -17,7 +17,7 @@ Folienerklärungen, Skript mit interaktiven Visualisierungen, Fragenkatalog, Mer
 | Formelblatt | 122 Formeln, druckbar, mit Abfragemodus |
 | Spickzettel-Baukasten | 29 Blöcke, frei auf 8 A4-Seiten verteilbar, als Vorlage zum Abschreiben |
 
-Die Texte sind eigene Zusammenfassungen der Vorlesung. Folien und Abbildungen der Lehrveranstaltung sind nicht enthalten, alle Grafiken sind selbst gezeichnet.
+Die Texte sind eigene Zusammenfassungen der Vorlesung. Die Folienbilder unter `folien/` stammen aus der Lehrveranstaltung (Schwaiger und Novotny, FH Technikum Wien), die Rechte liegen bei den Vortragenden. Alle interaktiven Grafiken sind selbst gezeichnet.
 Folienangaben wie „F12“ verweisen auf die Foliennummer in der Fußzeile. Folien mit ★ kommen laut Vortragenden immer zur Prüfung.
 Eigene Ergänzungen sind als solche markiert. Weicht eine Folie von der Literatur ab, zeigt das Skript die Folienfassung und einen Hinweis. Bei Unklarheiten gelten die Originalfolien.
 
@@ -29,11 +29,6 @@ Der Spickzettel ist nur eine Vorlage. In der Prüfung sind nur handschriftliche 
 KaTeX für die Formeln liegt in `vendor/katex/`.
 
 Der Lernfortschritt und die Spickzettel-Auswahl werden im localStorage des Browsers gespeichert. Sie gelten je Browser und Gerät.
-
-## Eigene Folienbilder einblenden
-
-Die Folien selbst sind nicht im Repo. Wer sie hat, kann sie lokal als `folien/kN/Fn.jpg` ablegen, zum Beispiel `folien/k3/F12.jpg`.
-Dann erscheinen sie unter »Folien erklärt« und im Skript. Der Ordner steht in `.gitignore`. Ohne Bilder funktionieren alle Erklärungen genauso.
 
 ## Aufbau
 
@@ -49,6 +44,7 @@ Dann erscheinen sie unter »Folien erklärt« und im Skript. Der Ordner steht in
 | `assets/viz/kN.js` | Visualisierungen je Kapitel |
 | `data/fragen-kN.js`, `data/formeln-kN.js`, `data/spick-kN.js` | Fragen, Formeln und Spickzettel-Blöcke je Kapitel |
 | `data/folien-kN.js` | Erklärungen je Folie |
+| `folien/kN/Fn.jpg` | Folienbilder je Foliensatz, Dateiname = Foliennummer |
 | `data/rechner-basis.js`, `data/rechner-kN.js` | Rechenlogik und Generatoren des Rechentrainers |
 | `data/merklisten.js` | Merklisten aus dem Skript, erzeugt mit `node tools/build-merklisten.js` |
 | `tools/test-rechner.js` | prüft die Rechenlogik mit Node gegen bekannte Werte aus `tools/tests/` |

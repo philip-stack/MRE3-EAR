@@ -339,7 +339,7 @@ main { min-width: 0; }
 
 .footer { color: var(--muted); font-size: .82rem; margin-top: 4em; border-top: 1px solid var(--border); padding-top: 1em; }
 
-/* Folienbilder, nur lokal sichtbar */
+/* Folienbilder */
 .folie-link { cursor: pointer; color: var(--link); border-color: var(--link); }
 .folie-link:hover { background: var(--accent-soft); }
 .folien { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin: 10px 0 18px; }
