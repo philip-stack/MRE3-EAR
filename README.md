@@ -14,6 +14,7 @@ Folienerklärungen, Skript mit interaktiven Visualisierungen, Fragenkatalog, Mer
 | Fragenkatalog | 157 Fragen mit Musterantworten, Folienangabe und Bewertungshinweis, 101 davon zu Prüfungsfolien ★ |
 | Merklisten-Trainer | 103 Aufzählungen mit genauer Anzahl, eigene Antwort neben der Folienfassung |
 | Rechentrainer | 50 Aufgabentypen mit Zufallszahlen, von Hand rechenbar, mit Ergebnisprüfung und Rechenweg |
+| Probeklausur | 5 selbst erstellte Klausuren zu je 100 Punkten, Zufallsmischung, 50-Minuten-Countdown, Notenberechnung, druckbar |
 | Formelblatt | 122 Formeln, druckbar, mit Abfragemodus |
 | Spickzettel-Baukasten | 29 Blöcke, frei auf 8 A4-Seiten verteilbar, als Vorlage zum Abschreiben |
 
@@ -38,6 +39,7 @@ Der Lernfortschritt und die Spickzettel-Auswahl werden im localStorage des Brows
 | `skript/k1-…html` bis `k8-…html` | ein Kapitel je Foliensatz |
 | `folien.html`, `assets/folien.js` | Folien erklärt, eine Folie pro Ansicht |
 | `fragen.html` | Fragenkatalog, Merklisten-Trainer und Rechentrainer |
+| `probeklausur.html`, `assets/probe.js`, `data/probe-*.js` | Probeklausur, keine Altprüfung |
 | `formelblatt.html` | alle Formeln, druckbar, mit Abfragemodus |
 | `spickzettel.html` | Baukasten für die erlaubten Hilfszettel |
 | `assets/core.js`, `assets/style.css` | gemeinsame Funktionen und Layout |
@@ -47,6 +49,7 @@ Der Lernfortschritt und die Spickzettel-Auswahl werden im localStorage des Brows
 | `folien/kN/Fn.jpg` | Folienbilder je Foliensatz, Dateiname = Foliennummer |
 | `data/rechner-basis.js`, `data/rechner-kN.js` | Rechenlogik und Generatoren des Rechentrainers |
 | `data/merklisten.js` | Merklisten aus dem Skript, erzeugt mit `node tools/build-merklisten.js` |
+| `tools/test-probe.js` | prüft Punktesummen und Rechenergebnisse der Probeklausur |
 | `tools/test-rechner.js` | prüft die Rechenlogik mit Node gegen bekannte Werte aus `tools/tests/` |
 
 Alle Skripte sind klassische `<script>`-Dateien ohne Module und ohne `fetch`. Deshalb läuft die Seite auch unter `file://`.

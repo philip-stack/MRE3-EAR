@@ -387,7 +387,59 @@ main { min-width: 0; }
   .fo-links { position: static; }
 }
 
+/* Probeklausur */
+.gruppen-tabs { display: flex; gap: 8px; margin: 1.4em 0 .8em; flex-wrap: wrap; }
+.gruppen-tab { flex: 1 1 120px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-weight: 650; cursor: pointer; text-align: left; }
+.gruppen-tab small { display: block; font-weight: 400; color: var(--muted); font-size: .8rem; }
+.gruppen-tab[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.gruppen-tab:hover { border-color: var(--accent); }
+.pk-start { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 1em; }
+.tabelle-scroll { overflow-x: auto; }
+.punkte td, .punkte th { text-align: center; padding: 4px 10px; }
+.aufgabe { margin-top: 2em; }
+.herkunft { font-size: .8rem; font-weight: 500; color: var(--muted); margin-left: .6em; }
+.teil { margin: 1.4em 0 .5em; }
+.teil .pkt { color: var(--muted); font-size: .85rem; margin-right: 4px; }
+.pk-feld, .pk-druck { display: none; }
+.pk-loes { margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: var(--surface-2); }
+.pk-folie { display: block; width: 100%; max-width: 560px; height: auto; margin: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: zoom-in; }
+.pk-bewerten { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 10px; font-size: .9rem; }
+.pk-bewerten select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.mc { list-style: none; padding-left: 0; margin: .4em 0; }
+.mc li { margin: 4px 0; padding: 4px 8px; border-radius: 6px; }
+.mc label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.mc input { margin-top: 6px; flex: none; }
+.mc .aussage { flex: 1; min-width: 0; }
+.mc li.richtig { background: var(--rechnen-soft); }
+.mc li.falsch { background: var(--hinweis-soft); }
+.mc .urteil { font-weight: 700; white-space: nowrap; }
+.mc li.richtig .urteil { color: var(--rechnen); }
+.mc li.falsch .urteil { color: var(--hinweis); }
+.pk-leiste { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; gap: 16px; align-items: center; justify-content: center; padding: 8px 16px; background: var(--surface); border-top: 2px solid var(--accent); }
+.pk-leiste[hidden] { display: none; }
+.pk-zeit { font-family: var(--mono); font-size: 1.3rem; font-weight: 700; }
+.pk-leiste.knapp .pk-zeit { color: var(--hinweis); }
+.pk-laeuft .pk-knopf, .pk-laeuft .pk-start { display: none; }
+.diagramm { width: 100%; max-width: 560px; height: auto; display: block; margin: .8em auto; }
+.diagramm text { fill: var(--text); font-family: inherit; }
+.diagramm .kasten, .diagramm .knoten { fill: var(--surface-2); stroke: var(--text); stroke-width: 1.4; }
+.diagramm .rahmen { fill: none; stroke: var(--muted); stroke-dasharray: 5 4; }
+.diagramm .pfeil { stroke: var(--text); stroke-width: 1.5; fill: none; }
+.diagramm .pfeil.rueck { stroke-dasharray: 5 4; }
+.diagramm .pfeilspitze, .diagramm .punkt { fill: var(--text); }
+.diagramm .ell { fill: var(--accent-soft); stroke: var(--accent); }
+.diagramm .zelle { fill: var(--surface); stroke: var(--border); }
+.diagramm .zelle.frei { fill: var(--surface-2); }
+.diagramm .zelle.belegt { fill: var(--s1); }
+.diagramm .nr { fill: var(--accent); }
+.diagramm .nr-t { fill: var(--surface); font-size: 14px; font-weight: 700; }
+
 @media print {
+  .pk-loes { display: none !important; }
+  .pk-druck { display: block; font-size: 1.15rem; }
+  .pk-feld { display: block; border: 2px solid #000; height: 32mm; margin: 4px 0 10px; }
+  .pk-feld.gross { height: 62mm; }
+  .pk-teil, .mc-block { break-inside: avoid; }
   :root, :root[data-theme="dark"] {
     --bg: #fff; --surface: #fff; --surface-2: #f3f4f6; --text: #000; --muted: #333; --border: #bbb;
     color-scheme: light;

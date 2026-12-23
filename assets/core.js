@@ -134,6 +134,7 @@
       dd,
       el("a", { class: "nav" + (page === "folien" ? " active" : ""), href: r + "folien.html" + (chap ? "#k" + chap : ""), text: "Folien" }),
       el("a", { class: "nav" + (page === "fragen" ? " active" : ""), href: r + "fragen.html" + (chap ? "#k" + chap : ""), text: "Fragen" }),
+      el("a", { class: "nav" + (page === "probe" ? " active" : ""), href: r + "probeklausur.html", text: "Probeklausur" }),
       el("a", { class: "nav" + (page === "formeln" ? " active" : ""), href: r + "formelblatt.html", text: "Formelblatt" }),
       el("a", { class: "nav" + (page === "spick" ? " active" : ""), href: r + "spickzettel.html", text: "Spickzettel" }),
       el("span", { class: "spacer" }),
