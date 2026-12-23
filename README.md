@@ -1,7 +1,7 @@
 # EAR Prüfungsvorbereitung
 
 Lern-Website für die schriftliche Prüfung in Einsatz Autonomer Robotersysteme (MRE3, FH Technikum Wien), Schwerpunkt SLAM.
-Skript mit interaktiven Visualisierungen, Fragenkatalog, Merklisten-Trainer, Rechentrainer, Formelblatt und Spickzettel-Baukasten zu allen sieben Foliensätzen.
+Folienerklärungen, Skript mit interaktiven Visualisierungen, Fragenkatalog, Merklisten-Trainer, Rechentrainer, Formelblatt und Spickzettel-Baukasten zu allen sieben Foliensätzen.
 
 **Online:** https://philip-stack.github.io/MRE3-EAR/
 
@@ -9,6 +9,7 @@ Skript mit interaktiven Visualisierungen, Fragenkatalog, Merklisten-Trainer, Rec
 
 | Teil | Umfang |
 |---|---|
+| Folien erklärt | 200 Folien in einfachen Worten, mit Prüfungswissen, passenden Fragen, Selbsttest und Lernstand |
 | Skript | 7 Kapitel (Foliensätze 1, 2, 3, 5, 6, 7, 8), 44 interaktive Visualisierungen |
 | Fragenkatalog | 154 Fragen mit Musterantworten, Folienangabe und Bewertungshinweis, 98 davon zu Prüfungsfolien ★ |
 | Merklisten-Trainer | 103 Aufzählungen mit genauer Anzahl, eigene Antwort neben der Folienfassung |
@@ -29,18 +30,25 @@ KaTeX für die Formeln liegt in `vendor/katex/`.
 
 Der Lernfortschritt und die Spickzettel-Auswahl werden im localStorage des Browsers gespeichert. Sie gelten je Browser und Gerät.
 
+## Eigene Folienbilder einblenden
+
+Die Folien selbst sind nicht im Repo. Wer sie hat, kann sie lokal als `folien/kN/Fn.jpg` ablegen, zum Beispiel `folien/k3/F12.jpg`.
+Dann erscheinen sie unter »Folien erklärt« und im Skript. Der Ordner steht in `.gitignore`. Ohne Bilder funktionieren alle Erklärungen genauso.
+
 ## Aufbau
 
 | Pfad | Inhalt |
 |---|---|
 | `index.html` | Startseite mit Prüfungsinfos, Kapitelübersicht, Fortschritt und Lerntipps |
 | `skript/k1-…html` bis `k8-…html` | ein Kapitel je Foliensatz |
+| `folien.html`, `assets/folien.js` | Folien erklärt, eine Folie pro Ansicht |
 | `fragen.html` | Fragenkatalog, Merklisten-Trainer und Rechentrainer |
 | `formelblatt.html` | alle Formeln, druckbar, mit Abfragemodus |
 | `spickzettel.html` | Baukasten für die erlaubten Hilfszettel |
 | `assets/core.js`, `assets/style.css` | gemeinsame Funktionen und Layout |
 | `assets/viz/kN.js` | Visualisierungen je Kapitel |
 | `data/fragen-kN.js`, `data/formeln-kN.js`, `data/spick-kN.js` | Fragen, Formeln und Spickzettel-Blöcke je Kapitel |
+| `data/folien-kN.js` | Erklärungen je Folie |
 | `data/rechner-basis.js`, `data/rechner-kN.js` | Rechenlogik und Generatoren des Rechentrainers |
 | `data/merklisten.js` | Merklisten aus dem Skript, erzeugt mit `node tools/build-merklisten.js` |
 | `tools/test-rechner.js` | prüft die Rechenlogik mit Node gegen bekannte Werte aus `tools/tests/` |

@@ -46,6 +46,13 @@
     if (window.confirm("Alle Bewertungen löschen?")) { progress.reset(); render(); }
   }, "small");
 
+  let mitBild = false;
+  function folienTag(k, folie) {
+    const t = el("span", { class: "tag", text: "Folie " + folie });
+    MV.folienLink(t, k, folie, mitBild);
+    return t;
+  }
+
   function shuffle(a) {
     for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
     return a;
@@ -93,7 +100,7 @@
       el("span", { class: "tag typ", text: "Merkliste" }),
       el("span", { class: "tag", text: m.anzahl + (m.anzahl === 1 ? " Punkt" : " Punkte") }),
       m.stern ? el("span", { class: "tag stern", text: "★ Prüfungsfolie" }) : null,
-      m.folie ? el("span", { class: "tag", text: "Folie " + m.folie }) : null,
+      m.folie ? folienTag(m.k, m.folie) : null,
       status !== null ? el("span", { class: "tag", text: STATUS_TEXT[status] }) : null
     ]));
     box.appendChild(el("div", { class: "frage-text", html: m.titel }));
@@ -193,7 +200,7 @@
     const meta = el("div", { class: "frage-meta" }, [
       el("span", { class: "tag", text: "K" + f.k }),
       el("span", { class: "tag typ", text: TYPEN[f.typ] || f.typ }),
-      f.folie ? el("span", { class: "tag", text: "Folie " + f.folie }) : null,
+      f.folie ? folienTag(f.k, f.folie) : null,
       f.stern ? el("span", { class: "tag stern", text: "★ Prüfungsfolie" }) : null,
       status !== null ? el("span", { class: "tag", text: STATUS_TEXT[status] }) : null
     ]);
@@ -304,7 +311,7 @@
       }
       const box = el("article", { class: "frage", id: r.id });
       box.appendChild(el("div", { class: "frage-meta" }, [el("span", { class: "tag", text: "K" + r.k }), el("span", { class: "tag typ", text: "Rechnen" }),
-        r.folie ? el("span", { class: "tag", text: "Folie " + r.folie }) : null, r.stern ? el("span", { class: "tag stern", text: "★ Prüfungsfolie" }) : null]));
+        r.folie ? folienTag(r.k, r.folie) : null, r.stern ? el("span", { class: "tag stern", text: "★ Prüfungsfolie" }) : null]));
       box.appendChild(el("div", { class: "frage-text", text: r.titel }));
       const aufgabe = el("div", { class: "rechner-aufgabe" });
       const loesung = el("div", { class: "antwort" });
@@ -362,6 +369,7 @@
     else renderFragen();
   }
 
+  MV.folienDa(1, (ok) => { if (ok) { mitBild = true; render(); } });
   render();
   if (/^k[1-8]$/.test(hash)) {
     const h = document.getElementById(hash);

@@ -132,6 +132,7 @@
       el("a", { class: "brand", href: r + "index.html", html: "EAR <span>Prüfung</span>" }),
       el("a", { class: "nav" + (page === "start" ? " active" : ""), href: r + "index.html", text: "Start" }),
       dd,
+      el("a", { class: "nav" + (page === "folien" ? " active" : ""), href: r + "folien.html" + (chap ? "#k" + chap : ""), text: "Folien" }),
       el("a", { class: "nav" + (page === "fragen" ? " active" : ""), href: r + "fragen.html" + (chap ? "#k" + chap : ""), text: "Fragen" }),
       el("a", { class: "nav" + (page === "formeln" ? " active" : ""), href: r + "formelblatt.html", text: "Formelblatt" }),
       el("a", { class: "nav" + (page === "spick" ? " active" : ""), href: r + "spickzettel.html", text: "Spickzettel" }),
@@ -516,6 +517,129 @@
     }
   };
 
+  /* ---------- Folienbilder (nur wenn der Ordner folien/ vorhanden ist) ---------- */
+  const folienPfad = (k, n) => root() + "folien/k" + k + "/F" + n + ".jpg";
+
+  // "F2–F8", "F7, F9" → [2..8], [7, 9]
+  function folienListe(s) {
+    const out = [];
+    String(s).replace(/F(\d+)(?:\s*[–-]\s*F?(\d+))?/g, (_, a, b) => {
+      for (let n = +a; n <= +(b || a); n++) out.push(n);
+    });
+    return out;
+  }
+
+  // Bilder liegen nur lokal. Online wird nicht gesucht, das vermeidet 404-Meldungen.
+  const FOLIEN_ONLINE = false;
+  function folienDa(k, cb) {
+    if (!FOLIEN_ONLINE && location.protocol !== "file:" && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { cb(false); return; }
+    const img = new Image();
+    img.onload = () => cb(true);
+    img.onerror = () => cb(false);
+    img.src = folienPfad(k, 1);
+  }
+
+  let lb = null;
+  function lightbox(k, liste, start) {
+    if (!lb) {
+      lb = el("div", { class: "lightbox", tabindex: "-1" });
+      lb.innerHTML = '<button class="lb-x" type="button" aria-label="Schließen">×</button><button class="lb-prev" type="button" aria-label="Vorherige Folie">‹</button><img alt=""><button class="lb-next" type="button" aria-label="Nächste Folie">›</button><div class="lb-cap"></div>';
+      document.body.appendChild(lb);
+      lb.addEventListener("click", (e) => {
+        if (e.target === lb || e.target.classList.contains("lb-x")) lb.classList.remove("open");
+        else if (e.target.classList.contains("lb-prev")) lb.go(-1);
+        else if (e.target.classList.contains("lb-next")) lb.go(1);
+      });
+      document.addEventListener("keydown", (e) => {
+        if (!lb.classList.contains("open")) return;
+        if (e.key === "Escape") lb.classList.remove("open");
+        if (e.key === "ArrowLeft") lb.go(-1);
+        if (e.key === "ArrowRight") lb.go(1);
+      });
+    }
+    let i = Math.max(0, liste.indexOf(start));
+    lb.go = (d) => {
+      i = Math.min(liste.length - 1, Math.max(0, i + d));
+      lb.querySelector("img").src = folienPfad(k, liste[i]);
+      const cap = lb.querySelector(".lb-cap");
+      cap.textContent = "K" + k + " · Folie F" + liste[i] + (liste.length > 1 ? "  (" + (i + 1) + "/" + liste.length + ")" : "");
+      if (document.body.getAttribute("data-page") !== "folien") cap.appendChild(el("a", { href: erklPfad(k, liste[i]), text: "Erklärung lesen" }));
+      lb.querySelector(".lb-prev").hidden = i === 0;
+      lb.querySelector(".lb-next").hidden = i === liste.length - 1;
+    };
+    lb.go(0);
+    lb.classList.add("open");
+    lb.focus();
+  }
+
+  const erklPfad = (k, n) => root() + "folien.html#k" + k + "-" + n;
+
+  // Macht eine Folienangabe anklickbar, mit Bild als Lightbox, sonst als Link zur Erklärung
+  function folienLink(node, k, text, mitBild) {
+    const liste = folienListe(text);
+    if (!liste.length) return;
+    const auf = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (mitBild) lightbox(k, liste, liste[0]); else location.href = erklPfad(k, liste[0]);
+    };
+    node.classList.add("folie-link");
+    node.title = mitBild ? "Folie anzeigen" : "Erklärung zur Folie";
+    node.setAttribute("role", "link");
+    node.setAttribute("tabindex", "0");
+    node.addEventListener("click", auf);
+    node.addEventListener("keydown", (e) => { if (e.key === "Enter") auf(e); });
+  }
+
+  // Sprung aus "Folien erklärt": #F12 führt zum genauesten Verweis im Skript
+  function folienSprung() {
+    const m = location.hash.match(/^#F(\d+)$/);
+    if (!m) return;
+    const t = [...document.querySelectorAll("main span.folie")].map((s) => ({ s, l: folienListe(s.textContent) }))
+      .filter((x) => x.l.includes(Number(m[1]))).sort((x, y) => x.l.length - y.l.length)[0];
+    if (t) t.s.scrollIntoView({ block: "center" });
+  }
+
+  function folienBilder() {
+    const k = document.body.getAttribute("data-kapitel");
+    if (!k) return;
+    folienDa(k, (ok) => {
+      if (!ok) {
+        document.querySelectorAll("main span.folie").forEach((s) => folienLink(s, k, s.textContent, false));
+        folienSprung();
+        return;
+      }
+      document.body.classList.add("mit-folien");
+      const spans = [...document.querySelectorAll("main span.folie")];
+      // jede Folie genau einmal, beim genauesten Verweis
+      const ziel = {};
+      spans.forEach((s, idx) => {
+        const liste = folienListe(s.textContent);
+        folienLink(s, k, s.textContent, true);
+        liste.forEach((n) => {
+          if (!ziel[n] || liste.length < ziel[n].len) ziel[n] = { idx, len: liste.length };
+        });
+      });
+      const proSpan = {};
+      Object.keys(ziel).map(Number).sort((a, b) => a - b).forEach((n) => (proSpan[ziel[n].idx] = proSpan[ziel[n].idx] || []).push(n));
+      Object.keys(proSpan).forEach((idx) => {
+        const s = spans[idx], liste = proSpan[idx];
+        let anker = s.closest("h2, h3, h4, p, li, td, .box-title, div");
+        if (!anker) return;
+        if (anker.matches("li, td, .box-title")) anker = anker.closest("ul, ol, table, .box") || anker;
+        const fig = el("div", { class: "folien" + (liste.length === 1 ? " einzeln" : "") }, liste.map((n) => {
+          const img = el("img", { loading: "lazy", alt: "Folie F" + n, src: folienPfad(k, n) });
+          img.addEventListener("error", () => fig2.remove());
+          const fig2 = el("figure", {}, [img, el("figcaption", { text: "F" + n })]);
+          fig2.addEventListener("click", () => lightbox(k, liste, n));
+          return fig2;
+        }));
+        anker.insertAdjacentElement("afterend", fig);
+      });
+      folienSprung();
+    });
+  }
+
   /* ---------- Start ---------- */
   function init() {
     buildNav();
@@ -523,6 +647,7 @@
     mountViz();
     initReveals();
     renderMath(document.body);
+    folienBilder();
     let t = 0;
     window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(redrawAll, 120); });
     if (window.matchMedia) {
@@ -534,7 +659,8 @@
 
   window.MV = {
     KAPITEL, progress, el, fmt, renderMath, initReveals, slider, select, checkbox, button,
-    canvas, drag, redrawAll, arrow, text, circle, ellipse, line, plot, loop, viz, col, M, load, save
+    canvas, drag, redrawAll, arrow, text, circle, ellipse, line, plot, loop, viz, col, M, load, save,
+    folienDa, folienLink, folienListe, folienPfad, lightbox
   };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

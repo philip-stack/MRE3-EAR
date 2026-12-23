@@ -13,9 +13,10 @@
 <main>
 <div class="kicker">Einsatz Autonomer Robotersysteme · MRE3</div>
 <h1>Prüfungsvorbereitung EAR</h1>
-<p class="lead">Skript mit interaktiven Visualisierungen, Fragenkatalog mit Musterantworten, Rechentrainer, Formelblatt und Spickzettel-Baukasten. Alles aus den sieben Foliensätzen zu SLAM. Läuft offline im Browser.</p>
+<p class="lead">Folien Schritt für Schritt erklärt, Skript mit interaktiven Visualisierungen, Fragenkatalog mit Musterantworten, Rechentrainer, Formelblatt und Spickzettel-Baukasten. Alles aus den sieben Foliensätzen zu SLAM. Läuft offline im Browser.</p>
 
 <div class="cards" id="schnell">
+  <a class="card" href="folien.html"><span class="num">VERSTEHEN</span><span class="title">Folien erklärt</span><span class="sub">Jede Inhaltsfolie in einfachen Worten, mit dem Wichtigsten für die Prüfung und den passenden Fragen direkt darunter.</span><span class="bar-label" id="folien-label"></span></a>
   <a class="card" href="fragen.html"><span class="num">ÜBEN</span><span class="title">Fragenkatalog</span><span class="sub">Definitionen, Erklärungen, Vergleiche, Aufzählungen, Rechenaufgaben und Multiple Choice mit Musterantwort und Selbstbewertung.</span><span class="bar-label" id="gesamt-label"></span><span class="bar" id="gesamt-bar"></span></a>
   <a class="card" href="fragen.html#merklisten"><span class="num">AUFZÄHLEN</span><span class="title">Merklisten-Trainer</span><span class="sub">Alle Aufzählungen der Folien mit fester Anzahl. Aus dem Gedächtnis eintippen, dann mit der Folienfassung vergleichen.</span></a>
   <a class="card" href="fragen.html#rechnen"><span class="num">RECHNEN</span><span class="title">Rechentrainer</span><span class="sub">Rechenaufgaben aller Kapitel mit Zufallszahlen, von Hand lösbar, mit Ergebnisprüfung und vollständigem Rechenweg.</span></a>
@@ -57,6 +58,7 @@
 
 <h2 id="lernen">So lernst du damit</h2>
 <ol>
+  <li><strong>Folien erklärt</strong> als Einstieg. Folie ansehen, Erklärung lesen, als verstanden oder unklar markieren. Beim zweiten Durchgang den Selbsttest einschalten und jede Folie zuerst selbst erklären.</li>
   <li><strong>Kapitel lesen</strong> und jede Visualisierung bedienen, bis das Verhalten klar ist. Abschnitte mit dem Abzeichen <span class="pruef">★ Prüfung</span> stammen von Folien mit Stern. Dazu kommt laut Vorlesung immer etwas in der Klausur.</li>
   <li><strong>Fragenkatalog</strong> mit dem Filter <em>nur Prüfungsfolien ★</em> zuerst durcharbeiten. Antwort auf Papier schreiben, dann aufdecken und ehrlich bewerten.</li>
   <li><strong>Rechentrainer ohne Taschenrechner</strong> üben. Die Zahlen sind so gewählt, dass sie von Hand aufgehen. Das Endergebnis eintippen und prüfen lassen, denn in der Klausur zählt meist nur das Ergebnis.</li>
@@ -83,6 +85,13 @@
 <script src="data/fragen-k6.js"></script>
 <script src="data/fragen-k7.js"></script>
 <script src="data/fragen-k8.js"></script>
+<script src="data/folien-k1.js"></script>
+<script src="data/folien-k2.js"></script>
+<script src="data/folien-k3.js"></script>
+<script src="data/folien-k5.js"></script>
+<script src="data/folien-k6.js"></script>
+<script src="data/folien-k7.js"></script>
+<script src="data/folien-k8.js"></script>
 <script>
 (function () {
   "use strict";
@@ -112,6 +121,8 @@
       r.b
     ]));
   });
+  const fo = window.FOLIEN || [];
+  document.getElementById("folien-label").textContent = `${fo.filter((f) => p["f" + f.k + "-" + f.n] === 2).length} von ${fo.length} Folien verstanden`;
   const all = bar(fragen);
   const gb = document.getElementById("gesamt-bar");
   gb.replaceWith(all.b);
